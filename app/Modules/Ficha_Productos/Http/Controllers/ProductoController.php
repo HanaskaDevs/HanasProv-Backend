@@ -112,6 +112,9 @@ class ProductoController extends Controller
                 // esObligatorioPara es la regla; esto es para la pantalla).
                 'obligatorio_en_fruver' => $tipo->esObligatorioPara(\App\Modules\Ficha_Productos\Models\Producto::FRUVER),
                 'permite_multiples' => (bool) $tipo->Permite_Multiples,
+                // true en el Análisis de producto (30-nov-2026): obligatorio,
+                // pero con botón Eliminar además de Reemplazar.
+                'eliminable_aunque_obligatorio' => $tipo->seEliminaAunqueSeaObligatorio(),
                 'requiere_fecha_caducidad' => (bool) $tipo->Requiere_Fecha_Caducidad,
             ])->values()
         );

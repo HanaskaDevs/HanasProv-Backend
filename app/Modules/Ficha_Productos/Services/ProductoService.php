@@ -437,7 +437,10 @@ class ProductoService
         // reemplazar. Antes esto solo se ocultaba en el frontend.
         // Obligatorio PARA ESTE PRODUCTO: en Fruver la Notificación sanitaria
         // es opcional y entonces sí se puede borrar.
-        if ($documento->tipoDocumento->esObligatorioPara($documento->producto->Clasificacion)) {
+        // Excepción (30-nov-2026): el Análisis de producto, aunque sea
+        // obligatorio, sí se puede eliminar (ver TipoDocumentoProducto::
+        // CODIGOS_ELIMINABLES_AUNQUE_OBLIGATORIOS).
+        if (! $documento->tipoDocumento->sePuedeEliminarPara($documento->producto->Clasificacion)) {
             throw ValidationException::withMessages([
                 'archivo' => ['Este documento es obligatorio, no se puede eliminar. Puede reemplazarlo por otro.'],
             ]);

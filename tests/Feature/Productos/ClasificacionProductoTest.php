@@ -190,6 +190,42 @@ class ClasificacionProductoTest extends TestCase
         $this->deleteJson("/api/mis-productos/documentos/{$docFruver->Id_Documento_Producto}", [], $cabeceras)->assertSuccessful();
     }
 
+    /**
+     * El Análisis de producto es obligatorio pero se puede eliminar, no solo
+     * reemplazar (30-nov-2026). La Ficha técnica sigue sin poder borrarse, y
+     * sin el análisis el producto ya no tiene los obligatorios completos.
+     */
+    public function test_el_analisis_de_producto_se_puede_eliminar_y_la_ficha_tecnica_no(): void
+    {
+        [$usuario, $proveedor, $empresa] = $this->proveedor();
+        $producto = $this->producto($proveedor, Producto::PERECIBLES);
+        $this->cargarObligatorios($producto, $usuario);
+        $cabeceras = $this->cabecerasComo($usuario, $empresa);
+        $idTipo = fn (string $codigo) => TipoDocumentoProducto::where('Codigo_Archivo', $codigo)->value('Id_Tipo_Documento_Producto');
+        $doc = fn (string $codigo) => DocumentoProducto::where('Id_Producto', $producto->Id_Producto)
+            ->where('Id_Tipo_Documento_Producto', $idTipo($codigo))->firstOrFail();
+
+        $analisis = $doc('AP');
+        $ficha = $doc('FT');
+
+        $this->deleteJson("/api/mis-productos/documentos/{$ficha->Id_Documento_Producto}", [], $cabeceras)->assertStatus(422);
+        $this->deleteJson("/api/mis-productos/documentos/{$analisis->Id_Documento_Producto}", [], $cabeceras)->assertSuccessful();
+
+        $this->assertNull(DocumentoProducto::find($analisis->Id_Documento_Producto));
+        $this->assertNotNull(DocumentoProducto::find($ficha->Id_Documento_Producto));
+    }
+
+    public function test_el_catalogo_de_tipos_dice_cual_obligatorio_se_puede_eliminar(): void
+    {
+        [$usuario, , $empresa] = $this->proveedor();
+
+        $tipos = collect($this->getJson('/api/mis-productos/tipos-documento', $this->cabecerasComo($usuario, $empresa))->assertOk()->json());
+        $porSlug = $tipos->keyBy('carpeta_slug');
+
+        $this->assertTrue($porSlug['analisis-producto']['eliminable_aunque_obligatorio']);
+        $this->assertFalse($porSlug['ficha-tecnica']['eliminable_aunque_obligatorio']);
+    }
+
     public function test_el_catalogo_de_tipos_dice_cuales_son_opcionales_en_fruver(): void
     {
         [$usuario, , $empresa] = $this->proveedor();

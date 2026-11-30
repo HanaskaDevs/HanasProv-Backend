@@ -31,6 +31,26 @@ class TipoDocumentoProducto extends Model
     public const CODIGOS_OPCIONALES_EN_FRUVER = ['NSANITARIA'];
 
     /**
+     * Documentos obligatorios que igual se pueden ELIMINAR, no solo
+     * reemplazar (30-nov-2026, pedido del usuario): el Análisis de producto.
+     * Que sea obligatorio sigue valiendo para registrar el producto: si se
+     * borra, el producto queda incompleto y no se puede enviar a revisión
+     * hasta subir otro. La Ficha técnica sigue sin poder borrarse.
+     */
+    public const CODIGOS_ELIMINABLES_AUNQUE_OBLIGATORIOS = ['AP'];
+
+    public function seEliminaAunqueSeaObligatorio(): bool
+    {
+        return in_array($this->Codigo_Archivo, self::CODIGOS_ELIMINABLES_AUNQUE_OBLIGATORIOS, true);
+    }
+
+    /** ¿Se puede borrar del todo un documento de este tipo en un producto de esta categoría? */
+    public function sePuedeEliminarPara(?string $clasificacion): bool
+    {
+        return ! $this->esObligatorioPara($clasificacion) || $this->seEliminaAunqueSeaObligatorio();
+    }
+
+    /**
      * ¿Este documento es obligatorio para un producto de esta categoría?
      *
      * Es la ÚNICA regla: la usan el registro, la confirmación de
