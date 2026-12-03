@@ -426,19 +426,33 @@ class HorarioEntregaService
             ->get()
             ->keyBy('Id_Horario_Entrega_Proveedor');
 
-        $solicitudesPendientes = SolicitudAprobacionArribo::whereIn('Id_Horario_Entrega_Proveedor', $horarios->pluck('Id_Horario_Entrega_Proveedor'))
-            ->whereDate('Fecha', $hoy->toDateString())
-            ->where('Estado', 'Pendiente')
-            ->get()
-            ->keyBy('Id_Horario_Entrega_Proveedor');
+        // Turnos seguidos (03-dic-2026): con TODAS las citas de hoy de esos
+        // proveedores, no solo las de esta clasificación, porque el turno
+        // hermano puede ser de otra.
+        $bloques = TurnosSeguidos::delDia($idEmpresa, $hoy, $horarios->pluck('Id_Proveedor'));
+        $idsConHermanos = collect($bloques)->flatMap(fn (array $b) => $b['ids'])
+            ->merge($horarios->pluck('Id_Horario_Entrega_Proveedor'))
+            ->map(fn ($id) => (int) $id)->unique()->values();
+
+        // La solicitud del bloque cuenta para todos sus turnos: así el
+        // Guardia no la vuelve a pedir desde el turno hermano.
+        $idsConSolicitudPendiente = $idsConHermanos->chunk(1000)
+            ->flatMap(fn (Collection $tanda) => SolicitudAprobacionArribo::whereIn('Id_Horario_Entrega_Proveedor', $tanda->all())
+                ->whereDate('Fecha', $hoy->toDateString())
+                ->where('Estado', 'Pendiente')
+                ->pluck('Id_Horario_Entrega_Proveedor'))
+            ->map(fn ($id) => (int) $id)
+            ->flip();
 
         return $horarios
-            ->map(function (HorarioEntregaProveedor $h) use ($codigosBc, $estadosDelDia, $solicitudesPendientes, $hoy) {
-                $estadoDiario = $estadosDelDia->get($h->Id_Horario_Entrega_Proveedor);
+            ->map(function (HorarioEntregaProveedor $h) use ($codigosBc, $estadosDelDia, $idsConSolicitudPendiente, $bloques, $hoy) {
+                $id = (int) $h->Id_Horario_Entrega_Proveedor;
+                $estadoDiario = $estadosDelDia->get($id);
+                $bloque = $bloques[$id] ?? TurnosSeguidos::solo($h);
 
                 return [
                     ...$this->serializar($h, $codigosBc),
-                    'estado' => $this->calcularEstado($h, $estadoDiario, $hoy),
+                    'estado' => $this->calcularEstado($h, $estadoDiario, $hoy, $bloque),
                     'hora_arribo_real' => $estadoDiario?->Hora_Arribo_Real?->format('H:i'),
                     'hora_recepcion_real' => $estadoDiario?->Hora_Recepcion_Real?->format('H:i'),
                     'hora_recibido_real' => $estadoDiario?->Hora_Entregado_Real?->format('H:i'),
@@ -448,7 +462,7 @@ class HorarioEntregaService
                     // SIGH si hace falta revisar algo). Null hasta que
                     // llegue a En_Recepcion.
                     'nro_documento_bc' => $estadoDiario?->Nro_Documento_Bc,
-                    'tiene_solicitud_pendiente' => $solicitudesPendientes->has($h->Id_Horario_Entrega_Proveedor),
+                    'tiene_solicitud_pendiente' => collect($bloque['ids'])->contains(fn (int $i) => $idsConSolicitudPendiente->has($i)),
                 ];
             })
             ->filter(fn (array $fila) => $incluirRecibidos || $fila['estado'] !== self::ESTADO_RECIBIDO)
@@ -508,8 +522,13 @@ class HorarioEntregaService
      * guardan) -> Arribo (Guardia marcó directo, o Calidad aprobó una
      * solicitud) -> En_Recepcion -> Recibido (estos 2 últimos los pone el
      * job de sincronización con SIGH, ver Hora_Recepcion_Real arriba).
+     *
+     * $bloque (03-dic-2026, ver TurnosSeguidos): con turnos seguidos,
+     * Programado hasta la hora del PRIMERO y Rechazado recién cuando pasa la
+     * tolerancia del ÚLTIMO; en el medio, Atrasado. Sin bloque, el turno solo
+     * (inicio = último = su hora): igual que antes.
      */
-    private function calcularEstado(HorarioEntregaProveedor $h, ?HorarioEntregaEstadoDiario $estadoDiario, Carbon $ahora): string
+    private function calcularEstado(HorarioEntregaProveedor $h, ?HorarioEntregaEstadoDiario $estadoDiario, Carbon $ahora, ?array $bloque = null): string
     {
         if ($estadoDiario?->Hora_Entregado_Real) {
             return self::ESTADO_RECIBIDO;
@@ -523,15 +542,19 @@ class HorarioEntregaService
             return self::ESTADO_ARRIBO;
         }
 
-        $horaLlegadaHoy = Carbon::parse($ahora->toDateString() . ' ' . $h->Hora_Llegada);
+        $bloque ??= TurnosSeguidos::solo($h);
+        $inicioHoy = Carbon::parse($ahora->toDateString() . ' ' . $bloque['inicio']);
+        $ultimoHoy = Carbon::parse($ahora->toDateString() . ' ' . $bloque['ultimo']);
 
-        if ($ahora->lessThanOrEqualTo($horaLlegadaHoy)) {
+        if ($ahora->lessThanOrEqualTo($inicioHoy)) {
             return self::ESTADO_PROGRAMADO;
         }
 
         // 30 min en el calendario semanal, 10 en un turno fuera de
-        // planificación (ver HorarioEntregaProveedor::excedeTolerancia).
-        return $h->excedeTolerancia($horaLlegadaHoy->diffInSeconds($ahora))
+        // planificación (ver HorarioEntregaProveedor::excedeTolerancia),
+        // contados desde el último turno del bloque. Antes de esa hora la
+        // diferencia es negativa y no excede.
+        return $h->excedeTolerancia($ultimoHoy->diffInSeconds($ahora, false))
             ? self::ESTADO_RECHAZADO
             : self::ESTADO_ATRASADO;
     }
@@ -743,24 +766,43 @@ class HorarioEntregaService
             ]);
         }
 
-        $estadoActual = $this->calcularEstado($horario, $estadoDiario->exists ? $estadoDiario : null, $hoy);
+        $bloque = TurnosSeguidos::bloqueDe($horario, $hoy);
+        $estadoActual = $this->calcularEstado($horario, $estadoDiario->exists ? $estadoDiario : null, $hoy, $bloque);
 
         if ($estadoActual === self::ESTADO_RECHAZADO) {
+            $desde = count($bloque['ids']) > 1 ? ' después del último turno seguido, el de las ' . $bloque['ultimo'] : '';
+
             throw ValidationException::withMessages([
                 'horario' => [$horario->esFueraDePlanificacion()
                     ? 'Este pedido fuera de planificación ya pasó los ' . $horario->toleranciaMinutos() . ' min de tolerancia: no se puede registrar el arribo.'
-                    : 'Este horario ya pasó a Rechazado (más de ' . config('portal.minutos_atrasado_a_rechazado', 30) . ' min de atraso). Envía una solicitud de aprobación en su lugar.'],
+                    : 'Este horario ya pasó a Rechazado (más de ' . config('portal.minutos_atrasado_a_rechazado', 30) . ' min de atraso' . $desde . '). Envía una solicitud de aprobación en su lugar.'],
             ]);
         }
 
-        $estadoDiario->fill([
-            'Hora_Arribo_Real' => $hoy,
-            'Marcado_Arribo_Por' => $usuario->Id_Usuario,
-            'Fecha_Creacion' => $estadoDiario->Fecha_Creacion ?? $hoy,
-            'Fecha_Modificacion' => $hoy,
-        ])->save();
+        // Turnos seguidos (03-dic-2026): el camión llega una vez y el arribo
+        // queda en todos los turnos del bloque. Los que ya tenían arribo no
+        // se tocan.
+        DB::transaction(function () use ($bloque, $estadoDiario, $usuario, $hoy) {
+            foreach ($bloque['ids'] as $id) {
+                $estado = $id === (int) $estadoDiario->Id_Horario_Entrega_Proveedor
+                    ? $estadoDiario
+                    : HorarioEntregaEstadoDiario::firstOrNew(['Id_Horario_Entrega_Proveedor' => $id, 'Fecha' => $hoy->toDateString()]);
 
-        $this->notificarArriboACalidad($horario, $usuario, $hoy);
+                if ($estado->exists && $estado->Hora_Arribo_Real) {
+                    continue;
+                }
+
+                $estado->fill([
+                    'Hora_Arribo_Real' => $hoy,
+                    'Marcado_Arribo_Por' => $usuario->Id_Usuario,
+                    'Fecha_Creacion' => $estado->Fecha_Creacion ?? $hoy,
+                    'Fecha_Modificacion' => $hoy,
+                ])->save();
+            }
+        });
+
+        // Un solo aviso a Calidad por bloque, con todas sus horas.
+        $this->notificarArriboACalidad($horario, $usuario, $hoy, implode(' y ', $bloque['horas']));
 
         return $this->serializarEstadoDiario($horario, $estadoDiario, $hoy);
     }
@@ -790,7 +832,8 @@ class HorarioEntregaService
             ->whereDate('Fecha', $hoy->toDateString())
             ->first();
 
-        $estadoActual = $this->calcularEstado($horario, $estadoDiario, $hoy);
+        $bloque = TurnosSeguidos::bloqueDe($horario, $hoy);
+        $estadoActual = $this->calcularEstado($horario, $estadoDiario, $hoy, $bloque);
 
         if ($estadoActual !== self::ESTADO_RECHAZADO) {
             throw ValidationException::withMessages([
@@ -798,7 +841,9 @@ class HorarioEntregaService
             ]);
         }
 
-        $yaTienePendiente = SolicitudAprobacionArribo::where('Id_Horario_Entrega_Proveedor', $horario->Id_Horario_Entrega_Proveedor)
+        // Turnos seguidos: una sola solicitud por bloque (al aprobarla, el
+        // arribo queda en todos sus turnos).
+        $yaTienePendiente = SolicitudAprobacionArribo::whereIn('Id_Horario_Entrega_Proveedor', $bloque['ids'])
             ->whereDate('Fecha', $hoy->toDateString())
             ->where('Estado', 'Pendiente')
             ->exists();
@@ -833,7 +878,7 @@ class HorarioEntregaService
      * esperando-, así que un problema de correo se loguea y sigue. El
      * envío en sí es encolado (ver ArriboProveedorNotification).
      */
-    private function notificarArriboACalidad(HorarioEntregaProveedor $horario, Usuario $quienMarco, Carbon $horaArribo): void
+    private function notificarArriboACalidad(HorarioEntregaProveedor $horario, Usuario $quienMarco, Carbon $horaArribo, ?string $horasCitadas = null): void
     {
         try {
             $destinatarios = $this->usuariosDeCalidad($horario->Id_Empresa);
@@ -849,7 +894,7 @@ class HorarioEntregaService
 
             Notification::send($destinatarios, new ArriboProveedorNotification(
                 $horario->proveedor?->nombreVisible() ?? 'Proveedor',
-                substr((string) $horario->Hora_Llegada, 0, 5),
+                $horasCitadas ?? substr((string) $horario->Hora_Llegada, 0, 5),
                 $horaArribo->format('H:i'),
                 $quienMarco->Nombre_Completo,
                 $horario->Anden_Puerta,
@@ -939,21 +984,29 @@ class HorarioEntregaService
     {
         $solicitud = $this->solicitudDeLaEmpresa($usuario, $idEmpresa, $idSolicitud);
 
-        DB::transaction(function () use ($usuario, $solicitud) {
-            $estadoDiario = HorarioEntregaEstadoDiario::firstOrNew([
-                'Id_Horario_Entrega_Proveedor' => $solicitud->Id_Horario_Entrega_Proveedor,
-                'Fecha' => $solicitud->Fecha->toDateString(),
-            ]);
+        // Turnos seguidos (03-dic-2026): aprobada, el arribo queda en todos
+        // los turnos del bloque, no solo en el que se pidió.
+        $ids = $solicitud->horario
+            ? TurnosSeguidos::bloqueDe($solicitud->horario, $solicitud->Fecha)['ids']
+            : [(int) $solicitud->Id_Horario_Entrega_Proveedor];
 
-            // La Hora_Arribo_Real queda en el momento en que el Guardia
-            // avisó (Fecha_Solicitud), no en el momento en que Calidad
-            // aprobó -> es la hora real en que el proveedor llegó.
-            $estadoDiario->fill([
-                'Hora_Arribo_Real' => $estadoDiario->Hora_Arribo_Real ?? $solicitud->Fecha_Solicitud,
-                'Marcado_Arribo_Por' => $estadoDiario->Marcado_Arribo_Por ?? $solicitud->Solicitado_Por,
-                'Fecha_Creacion' => $estadoDiario->Fecha_Creacion ?? now(),
-                'Fecha_Modificacion' => now(),
-            ])->save();
+        DB::transaction(function () use ($usuario, $solicitud, $ids) {
+            foreach ($ids as $id) {
+                $estadoDiario = HorarioEntregaEstadoDiario::firstOrNew([
+                    'Id_Horario_Entrega_Proveedor' => $id,
+                    'Fecha' => $solicitud->Fecha->toDateString(),
+                ]);
+
+                // La Hora_Arribo_Real queda en el momento en que el Guardia
+                // avisó (Fecha_Solicitud), no en el momento en que Calidad
+                // aprobó -> es la hora real en que el proveedor llegó.
+                $estadoDiario->fill([
+                    'Hora_Arribo_Real' => $estadoDiario->Hora_Arribo_Real ?? $solicitud->Fecha_Solicitud,
+                    'Marcado_Arribo_Por' => $estadoDiario->Marcado_Arribo_Por ?? $solicitud->Solicitado_Por,
+                    'Fecha_Creacion' => $estadoDiario->Fecha_Creacion ?? now(),
+                    'Fecha_Modificacion' => now(),
+                ])->save();
+            }
 
             $solicitud->forceFill([
                 'Estado' => 'Aprobada',

@@ -260,6 +260,12 @@ return [
 
     'minutos_atrasado_a_rechazado' => (int) env('PORTAL_MINUTOS_ATRASADO_A_RECHAZADO', 30),
 
+    // Turnos seguidos (03-dic-2026, ver TurnosSeguidos): dos turnos del mismo
+    // proveedor el mismo día cuyas horas de llegada están a estos minutos o
+    // menos son un solo bloque (un arribo para los dos, y el Rechazado se
+    // cuenta desde el último). Con 0 solo se juntan turnos a la misma hora.
+    'minutos_turnos_seguidos' => (int) env('PORTAL_MINUTOS_TURNOS_SEGUIDOS', 60),
+
     /*
     | El calendario de horarios de entrega se administra SOLO desde Business
     | Central (decisión del usuario, 10-nov-2026; extensión

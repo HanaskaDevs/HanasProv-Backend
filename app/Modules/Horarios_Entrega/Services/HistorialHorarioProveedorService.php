@@ -31,6 +31,11 @@ use Illuminate\Support\Facades\DB;
  *    tarde (30). Se lee del mismo config: si cambia, cambia en los dos.
  *  - Fuera de plazo: 30 min o más (en el portal el horario pasa a
  *    Rechazado y el Guardia solo puede pedir aprobación).
+ *  - TURNOS SEGUIDOS (03-dic-2026, ver TurnosSeguidos): si el proveedor
+ *    tiene ese día turnos a 1 hora o menos entre llegadas, A tiempo se mide
+ *    contra el PRIMERO y Fuera de plazo contra el ÚLTIMO (9:30 y 10:30:
+ *    llega 9:30 = A tiempo en los dos; 10:10 = Atrasado; 11:00 = Fuera de
+ *    plazo). La llegada y la solicitud del bloque valen para todos.
  *
  * MINUTOS: minutos COMPLETOS (se trunca: 10 min 50 s = 10). Min_Espera =
  * llegada -> primer producto escaneado; Min_Descarga = primer producto ->
@@ -135,13 +140,20 @@ class HistorialHorarioProveedorService
         $resultado = ['fecha' => $fecha, 'agregadas' => 0, 'actualizadas' => 0, 'quitadas' => 0, 'sin_cambio' => 0, 'filas' => []];
         $cambios = ['insertar' => [], 'actualizar' => [], 'quitar' => []];
 
+        // Turnos seguidos (03-dic-2026, ver TurnosSeguidos): las citas del
+        // mismo proveedor a 1 hora o menos entre llegadas son un bloque.
+        $bloques = TurnosSeguidos::agrupar($horarios);
+
         foreach ($horarios as $horario) {
             $id = (int) $horario->Id_Horario_Entrega_Proveedor;
             $existente = $existentes->get($id);
             $ruc = trim((string) $horario->proveedor?->Ruc);
             $infoBc = $bc[(int) $horario->Id_Empresa][$ruc] ?? ['codigo' => null, 'con_pedido' => false];
+            $bloque = $bloques[$id] ?? TurnosSeguidos::solo($horario);
 
-            $fila = $this->armarFila($horario, $dia, $ahora, $estados->get($id), $solicitudes->get($id), $infoBc['codigo']);
+            [$estado, $solicitud] = $this->llegadaDelBloque($horario, $dia, $bloque, $estados, $solicitudes);
+
+            $fila = $this->armarFila($horario, $dia, $ahora, $estado, $solicitud, $infoBc['codigo'], $bloque);
 
             $entra = $fila['Llego'] === 1 || $infoBc['con_pedido'] || ($existente && $modo !== self::MODO_HOY);
 
@@ -313,6 +325,7 @@ class HistorialHorarioProveedorService
         ?HorarioEntregaEstadoDiario $estado,
         ?SolicitudAprobacionArribo $solicitud,
         ?string $codigoBc,
+        ?array $bloque = null,
     ): array {
         $proveedor = $horario->proveedor;
         $cerrado = $dia->lessThan($ahora->copy()->startOfDay());
@@ -320,29 +333,38 @@ class HistorialHorarioProveedorService
         $programada = $this->horaDelDia($dia, $horario->Hora_Llegada);
         $salida = $horario->Hora_Salida ? $this->horaDelDia($dia, $horario->Hora_Salida) : null;
 
+        // Turnos seguidos (03-dic-2026): A tiempo hasta la hora del PRIMER
+        // turno del bloque y Fuera de plazo recién pasada la tolerancia del
+        // ÚLTIMO. Min_Atraso se cuenta desde el primero. Un turno solo es un
+        // bloque de uno: igual que antes.
+        $bloque ??= TurnosSeguidos::solo($horario);
+        $inicioBloque = $this->horaDelDia($dia, $bloque['inicio']);
+        $ultimoBloque = $this->horaDelDia($dia, $bloque['ultimo']);
+
         // La llegada es la marca del Guardia; si llegó fuera de plazo y la
         // solicitud no se aprobó (todavía o nunca), la hora de la solicitud:
         // el camión estaba ahí (la aprobación, cuando sale, pone esa misma
-        // hora como arribo).
+        // hora como arribo). Con turnos seguidos, las dos pueden venir del
+        // turno hermano (ver llegadaDelBloque).
         $arribo = $estado?->Hora_Arribo_Real ?? $solicitud?->Fecha_Solicitud;
         $recepcion = $estado?->Hora_Recepcion_Real;
         $recibido = $estado?->Hora_Entregado_Real;
 
-        $segundosAtraso = $arribo ? (int) $programada->diffInSeconds($arribo, false) : null;
+        $segundosAtraso = $arribo ? (int) $inicioBloque->diffInSeconds($arribo, false) : null;
 
         if ($arribo) {
             // La tolerancia es la de la cita: 30 min el calendario, 10 un
             // pedido fuera de planificación (HorarioEntregaProveedor::excedeTolerancia).
             $puntualidad = match (true) {
                 $segundosAtraso <= 0 => self::A_TIEMPO,
-                ! $horario->excedeTolerancia($segundosAtraso) => self::ATRASADO,
+                ! $horario->excedeTolerancia((int) $ultimoBloque->diffInSeconds($arribo, false)) => self::ATRASADO,
                 default => self::FUERA_DE_PLAZO,
             };
             $minAtraso = intdiv($segundosAtraso, 60);
         } else {
             $puntualidad = $cerrado ? self::NO_LLEGO : self::PENDIENTE;
             // Día en curso: los minutos que lleva de atraso. Día cerrado: vacío.
-            $segundosHastaAhora = (int) $programada->diffInSeconds($ahora, false);
+            $segundosHastaAhora = (int) $inicioBloque->diffInSeconds($ahora, false);
             $minAtraso = (! $cerrado && $segundosHastaAhora > 0) ? intdiv($segundosHastaAhora, 60) : null;
         }
 
@@ -363,7 +385,7 @@ class HistorialHorarioProveedorService
             'Min_Atraso' => $minAtraso,
             'Llego' => $arribo ? 1 : 0,
             'Puntualidad' => $puntualidad,
-            'Estado' => $this->estado($horario, $estado, $solicitud, $cerrado, $programada, $ahora),
+            'Estado' => $this->estado($horario, $estado, $solicitud, $cerrado, $inicioBloque, $ultimoBloque, $ahora),
             'Aprobacion' => $solicitud?->Estado,
             'Hora_Recepcion' => $recepcion?->format('H:i:s'),
             'Hora_Recibido' => $recibido?->format('H:i:s'),
@@ -382,7 +404,8 @@ class HistorialHorarioProveedorService
         ?HorarioEntregaEstadoDiario $estado,
         ?SolicitudAprobacionArribo $solicitud,
         bool $cerrado,
-        Carbon $programada,
+        Carbon $inicioBloque,
+        Carbon $ultimoBloque,
         CarbonInterface $ahora,
     ): string {
         return match (true) {
@@ -392,10 +415,57 @@ class HistorialHorarioProveedorService
             $solicitud?->Estado === 'Pendiente' => 'Por aprobar',
             $solicitud?->Estado === 'Rechazada' => 'Rechazado',
             $cerrado => self::NO_LLEGO,
-            $ahora->lessThanOrEqualTo($programada) => 'Programado',
-            ! $horario->excedeTolerancia($programada->diffInSeconds($ahora, false)) => 'Atrasado',
+            $ahora->lessThanOrEqualTo($inicioBloque) => 'Programado',
+            ! $horario->excedeTolerancia($ultimoBloque->diffInSeconds($ahora, false)) => 'Atrasado',
             default => 'Rechazado',
         };
+    }
+
+    /**
+     * Turnos seguidos (03-dic-2026): la llegada y la solicitud de arribo
+     * tardío que valen para ESTE turno.
+     *
+     *  - Llegada: la suya; si no tiene, la del turno del bloque que llegó
+     *    primero, con su recepción y su cierre (desde el 03-dic el arribo se
+     *    marca en todos los turnos del bloque, pero las marcas anteriores
+     *    quedaron en uno solo).
+     *  - Solicitud: la suya; si no tiene, la del bloque, pero solo si este
+     *    turno no llegó o llegó pasada la tolerancia del último turno (es
+     *    decir, si su llegada vino de esa aprobación). Un turno que llegó a
+     *    tiempo o atrasado por su cuenta no se queda con la "Aprobada" del
+     *    hermano.
+     *
+     * @param  Collection<int|string, HorarioEntregaEstadoDiario>  $estados
+     * @param  Collection<int|string, SolicitudAprobacionArribo>  $solicitudes
+     * @return array{0: ?HorarioEntregaEstadoDiario, 1: ?SolicitudAprobacionArribo}
+     */
+    private function llegadaDelBloque(HorarioEntregaProveedor $horario, Carbon $dia, array $bloque, Collection $estados, Collection $solicitudes): array
+    {
+        $id = (int) $horario->Id_Horario_Entrega_Proveedor;
+        $hermanos = collect($bloque['ids'])->reject(fn (int $i) => $i === $id);
+
+        $estado = $estados->get($id);
+
+        if (! $estado?->Hora_Arribo_Real) {
+            $estado = $hermanos->map(fn (int $i) => $estados->get($i))
+                ->filter(fn ($e) => $e?->Hora_Arribo_Real)
+                ->sortBy(fn ($e) => $e->Hora_Arribo_Real->getTimestamp())
+                ->first() ?? $estado;
+        }
+
+        $solicitud = $solicitudes->get($id);
+        $llegada = $estado?->Hora_Arribo_Real;
+        $llegoFueraDePlazo = $llegada
+            && $horario->excedeTolerancia((int) $this->horaDelDia($dia, $bloque['ultimo'])->diffInSeconds($llegada, false));
+
+        if (! $solicitud && (! $llegada || $llegoFueraDePlazo)) {
+            $solicitud = $hermanos->map(fn (int $i) => $solicitudes->get($i))
+                ->filter()
+                ->sortBy(fn ($s) => $s->Fecha_Solicitud->getTimestamp())
+                ->last();
+        }
+
+        return [$estado, $solicitud];
     }
 
     /** 'HH:MM' del calendario puesto sobre la fecha de la cita. */
