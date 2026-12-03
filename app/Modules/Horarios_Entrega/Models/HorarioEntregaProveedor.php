@@ -115,6 +115,21 @@ class HorarioEntregaProveedor extends BaseModel
             : $segundosTarde / 60 >= $tolerancia;
     }
 
+    /**
+     * ¿Ese atraso (en segundos desde la hora citada) todavía es "A tiempo"?
+     *
+     * Margen de puntualidad (03-dic-2026, pedido del usuario): hasta
+     * config('portal.minutos_gracia_puntualidad') MINUTOS COMPLETOS (10) de
+     * atraso. Se cuentan minutos completos, igual que Min_Atraso y que la
+     * hora que se ve en pantalla (HH:MM): cita 10:00 -> 10:07 y 10:10:59 son
+     * A tiempo; 10:11:00 ya es Atrasado. Llegar antes también es A tiempo.
+     */
+    public static function llegaPuntual(float|int $segundosTarde): bool
+    {
+        return $segundosTarde <= 0
+            || intdiv((int) $segundosTarde, 60) <= (int) config('portal.minutos_gracia_puntualidad', 10);
+    }
+
     public function empresa(): BelongsTo
     {
         return $this->belongsTo(Empresa::class, 'Id_Empresa');

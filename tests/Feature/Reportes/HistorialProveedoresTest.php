@@ -114,6 +114,28 @@ class HistorialProveedoresTest extends TestCase
         $this->assertSame(20, $resumen['atraso_maximo']);
     }
 
+    /** Margen de puntualidad (03-dic-2026): hasta 10 min completos tarde cuenta como a tiempo. */
+    public function test_hasta_diez_minutos_tarde_cuenta_como_a_tiempo(): void
+    {
+        $empresa = $this->crearEmpresa();
+        $compras = $this->crearUsuarioInterno($empresa, 'Compras');
+        [, $proveedor] = $this->crearProveedorConUsuario($empresa);
+
+        $hoy = now();
+        $this->entregaRegistrada($empresa, $proveedor, $hoy->toDateString(), '10:00', '10:07');
+        $this->entregaRegistrada($empresa, $proveedor, $hoy->copy()->subDay()->toDateString(), '10:00', '10:10');
+        $this->entregaRegistrada($empresa, $proveedor, $hoy->copy()->subDays(2)->toDateString(), '10:00', '10:11');
+
+        $datos = $this->getJson('/api/reportes/historial-proveedores', $this->cabecerasComo($compras, $empresa))
+            ->assertSuccessful()
+            ->json();
+
+        $resumen = collect($datos['por_proveedor'])->firstWhere('id_proveedor', $proveedor->Id_Proveedor);
+
+        $this->assertSame(2, $resumen['a_tiempo']);
+        $this->assertSame(1, $resumen['tarde']);
+    }
+
     public function test_el_rango_se_acota_a_tres_meses(): void
     {
         $empresa = $this->crearEmpresa();

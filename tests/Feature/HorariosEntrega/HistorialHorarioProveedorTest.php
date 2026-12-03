@@ -170,12 +170,18 @@ class HistorialHorarioProveedorTest extends TestCase
         $this->assertSame('Diario', $fila->Origen);
     }
 
-    /** Los cortes del portal: 0 min de gracia, menos de 30 = Atrasado, 30 o más = Fuera de plazo. */
+    /**
+     * Los cortes del portal: hasta 10 min completos = A tiempo (margen de
+     * puntualidad, 03-dic-2026), menos de 30 = Atrasado, 30 o más = Fuera de plazo.
+     */
     public function test_los_cortes_son_los_del_portal(): void
     {
         $casos = [
             '07:00:00' => ['A tiempo', 0],
-            '07:00:20' => ['Atrasado', 0],  // un segundo tarde ya es Atrasado
+            '07:00:20' => ['A tiempo', 0],
+            '07:07:00' => ['A tiempo', 7],   // el ejemplo del pedido
+            '07:10:59' => ['A tiempo', 10],  // 10 min completos: todavía a tiempo
+            '07:11:00' => ['Atrasado', 11],
             '07:29:59' => ['Atrasado', 29],
             '07:30:00' => ['Fuera de plazo', 30],
         ];
@@ -259,7 +265,7 @@ class HistorialHorarioProveedorTest extends TestCase
         $proveedor = $this->proveedor();
         $cita = $this->cita($proveedor, '08:00');
         $this->enBc($proveedor, 'PROV-T006', conPedido: false);
-        $this->marcas($cita, '08:05:00');
+        $this->marcas($cita, '08:12:00');
 
         $this->correrHoy('10:00');
 
@@ -409,5 +415,34 @@ class HistorialHorarioProveedorTest extends TestCase
 
         $this->assertSame(1, HistorialHorarioProveedor::where('Id_Horario', $cita->Id_Horario_Entrega_Proveedor)->count());
         $this->assertSame(0, $segunda['actualizadas']);
+    }
+
+    /**
+     * --recalcular (03-dic-2026): aplica una regla nueva a días ya guardados.
+     * Una fila que quedó "Atrasado" con 7 min pasa a "A tiempo" con el margen
+     * de 10 min, sin tocar la foto (proveedor, hora programada).
+     */
+    public function test_recalcular_aplica_la_regla_nueva_a_dias_guardados(): void
+    {
+        $proveedor = $this->proveedor();
+        $cita = $this->cita($proveedor, '10:00');
+        $this->enBc($proveedor, 'PROV-T090');
+        $this->marcas($cita, '10:07:00');
+
+        // Así quedó guardada con la regla vieja (0 min de margen).
+        config(['portal.minutos_gracia_puntualidad' => 0]);
+        $this->correrHoy('18:00');
+        $this->assertSame('Atrasado', $this->fila($cita)->Puntualidad);
+
+        config(['portal.minutos_gracia_puntualidad' => 10]);
+        Carbon::setTestNow(Carbon::parse(self::DIA)->addDays(20)->setTime(8, 0));
+
+        $this->artisan('horarios-entrega:historial', ['--recalcular' => true, '--desde' => self::DIA, '--hasta' => self::DIA])
+            ->assertSuccessful();
+
+        $fila = $this->fila($cita);
+        $this->assertSame('A tiempo', $fila->Puntualidad);
+        $this->assertSame(7, (int) $fila->Min_Atraso);
+        $this->assertSame('10:00:00', substr($fila->Hora_Programada, 0, 8));
     }
 }

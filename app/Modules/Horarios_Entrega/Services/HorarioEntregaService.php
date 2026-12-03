@@ -524,7 +524,8 @@ class HorarioEntregaService
      * job de sincronización con SIGH, ver Hora_Recepcion_Real arriba).
      *
      * $bloque (03-dic-2026, ver TurnosSeguidos): con turnos seguidos,
-     * Programado hasta la hora del PRIMERO y Rechazado recién cuando pasa la
+     * Programado hasta la hora del PRIMERO (más el margen de puntualidad de
+     * 10 min) y Rechazado recién cuando pasa la
      * tolerancia del ÚLTIMO; en el medio, Atrasado. Sin bloque, el turno solo
      * (inicio = último = su hora): igual que antes.
      */
@@ -546,16 +547,20 @@ class HorarioEntregaService
         $inicioHoy = Carbon::parse($ahora->toDateString() . ' ' . $bloque['inicio']);
         $ultimoHoy = Carbon::parse($ahora->toDateString() . ' ' . $bloque['ultimo']);
 
-        if ($ahora->lessThanOrEqualTo($inicioHoy)) {
-            return self::ESTADO_PROGRAMADO;
-        }
-
         // 30 min en el calendario semanal, 10 en un turno fuera de
         // planificación (ver HorarioEntregaProveedor::excedeTolerancia),
         // contados desde el último turno del bloque. Antes de esa hora la
-        // diferencia es negativa y no excede.
-        return $h->excedeTolerancia($ultimoHoy->diffInSeconds($ahora, false))
-            ? self::ESTADO_RECHAZADO
+        // diferencia es negativa y no excede. Va PRIMERO: en un turno fuera
+        // de planificación el margen (10 min completos) no puede salvar lo
+        // que ya pasó su tolerancia (10 min justos).
+        if ($h->excedeTolerancia($ultimoHoy->diffInSeconds($ahora, false))) {
+            return self::ESTADO_RECHAZADO;
+        }
+
+        // Margen de puntualidad (03-dic-2026): dentro de los primeros 10 min
+        // todavía no está atrasado (HorarioEntregaProveedor::llegaPuntual).
+        return HorarioEntregaProveedor::llegaPuntual($inicioHoy->diffInSeconds($ahora, false))
+            ? self::ESTADO_PROGRAMADO
             : self::ESTADO_ATRASADO;
     }
 

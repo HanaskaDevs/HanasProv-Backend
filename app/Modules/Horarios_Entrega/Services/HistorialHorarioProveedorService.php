@@ -25,8 +25,10 @@ use Illuminate\Support\Facades\DB;
  *
  * LOS TIEMPOS SON LOS DEL PORTAL (decisión del usuario, "el mismo tiempo"),
  * los mismos de HorarioEntregaService::calcularEstado:
- *  - A tiempo: llegó a la hora citada o antes (0 min de gracia; un segundo
- *    después ya es Atrasado).
+ *  - A tiempo: llegó a la hora citada, antes, o hasta 10 min completos tarde
+ *    (margen de puntualidad desde el 03-dic-2026, config portal.
+ *    minutos_gracia_puntualidad; antes era 0 min y un segundo tarde ya era
+ *    Atrasado). Cita 10:00: 10:10:59 = A tiempo, 10:11 = Atrasado.
  *  - Atrasado: menos de config('portal.minutos_atrasado_a_rechazado') min
  *    tarde (30). Se lee del mismo config: si cambia, cambia en los dos.
  *  - Fuera de plazo: 30 min o más (en el portal el horario pasa a
@@ -355,10 +357,12 @@ class HistorialHorarioProveedorService
         if ($arribo) {
             // La tolerancia es la de la cita: 30 min el calendario, 10 un
             // pedido fuera de planificación (HorarioEntregaProveedor::excedeTolerancia).
+            // La tolerancia va antes que el margen de 10 min, igual que en
+            // HorarioEntregaService::calcularEstado.
             $puntualidad = match (true) {
-                $segundosAtraso <= 0 => self::A_TIEMPO,
-                ! $horario->excedeTolerancia((int) $ultimoBloque->diffInSeconds($arribo, false)) => self::ATRASADO,
-                default => self::FUERA_DE_PLAZO,
+                $horario->excedeTolerancia((int) $ultimoBloque->diffInSeconds($arribo, false)) => self::FUERA_DE_PLAZO,
+                HorarioEntregaProveedor::llegaPuntual($segundosAtraso) => self::A_TIEMPO,
+                default => self::ATRASADO,
             };
             $minAtraso = intdiv($segundosAtraso, 60);
         } else {
@@ -415,9 +419,9 @@ class HistorialHorarioProveedorService
             $solicitud?->Estado === 'Pendiente' => 'Por aprobar',
             $solicitud?->Estado === 'Rechazada' => 'Rechazado',
             $cerrado => self::NO_LLEGO,
-            $ahora->lessThanOrEqualTo($inicioBloque) => 'Programado',
-            ! $horario->excedeTolerancia($ultimoBloque->diffInSeconds($ahora, false)) => 'Atrasado',
-            default => 'Rechazado',
+            $horario->excedeTolerancia($ultimoBloque->diffInSeconds($ahora, false)) => 'Rechazado',
+            HorarioEntregaProveedor::llegaPuntual($inicioBloque->diffInSeconds($ahora, false)) => 'Programado',
+            default => 'Atrasado',
         };
     }
 

@@ -5,6 +5,7 @@ namespace App\Modules\Horarios_Entrega\Services;
 use App\Modules\Auth\Models\Usuario;
 use App\Modules\Horarios_Entrega\Models\HistorialHorarioProveedor;
 use App\Modules\Horarios_Entrega\Models\HorarioEntregaEstadoDiario;
+use App\Modules\Horarios_Entrega\Models\HorarioEntregaProveedor;
 use App\Modules\Proveedores\Models\Proveedor;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Carbon;
@@ -202,6 +203,11 @@ class HistorialEntregasService
             'hora_programada' => $horario->Hora_Llegada ? substr((string) $horario->Hora_Llegada, 0, 5) : null,
             'hora_arribo' => $arribo?->format('H:i'),
             'minutos_atraso' => ($programada && $arribo) ? (int) round($programada->diffInSeconds($arribo, false) / 60) : null,
+            // A tiempo con el margen de puntualidad (03-dic-2026): hasta 10
+            // min completos tarde. Se decide con los segundos, no con los
+            // minutos redondeados de arriba (10:10:40 es A tiempo aunque
+            // redondee a 11).
+            'puntual' => ($programada && $arribo) ? HorarioEntregaProveedor::llegaPuntual($programada->diffInSeconds($arribo, false)) : null,
             // Salida PROGRAMADA del calendario (la misma que muestra el
             // Modo TV). El portal no registra la hora real en que se va el
             // camión: nadie la marca.
@@ -306,6 +312,8 @@ class HistorialEntregasService
             // Min_Atraso de un día en curso son los minutos que lleva esperando.
             'hora_arribo' => $conSolicitud ? $this->horaCorta($h->Hora_Arribo) : null,
             'minutos_atraso' => $conSolicitud && $h->Min_Atraso !== null ? (int) $h->Min_Atraso : null,
+            // Un rechazado llegó pasada la tolerancia: nunca es A tiempo.
+            'puntual' => $conSolicitud && $h->Min_Atraso !== null ? false : null,
             'hora_salida' => $this->horaCorta($h->Salida_Programada),
             'hora_recepcion' => null,
             'hora_entregado' => null,
@@ -362,7 +370,8 @@ class HistorialEntregasService
     /**
      * Resumen por proveedor: es lo que contesta "¿quién se demora?".
      *
-     * `a_tiempo` cuenta las entregas con 0 o menos minutos de atraso. Las
+     * `a_tiempo` cuenta las entregas que llegaron antes, a la hora o hasta
+     * 10 min completos tarde (margen de puntualidad, 03-dic-2026). Las
      * que no tienen arribo marcado no entran en los promedios -no se sabe
      * a qué hora llegó-, pero sí se cuentan aparte para que se vea cuántas
      * veces no quedó registro.
@@ -387,8 +396,8 @@ class HistorialEntregasService
                     'sin_arribo_marcado' => $delProveedor->where('estado_final', 'Sin_Arribo')->count(),
                     'rechazados_no_llego' => $delProveedor->where('estado_final', self::RECHAZADO_NO_LLEGO)->count(),
                     'rechazados_atrasado' => $delProveedor->where('estado_final', self::RECHAZADO_ATRASADO)->count(),
-                    'a_tiempo' => $atrasos->filter(fn (int $m) => $m <= 0)->count(),
-                    'tarde' => $atrasos->filter(fn (int $m) => $m > 0)->count(),
+                    'a_tiempo' => $conArribo->filter(fn (array $e) => $e['puntual'] === true)->count(),
+                    'tarde' => $conArribo->filter(fn (array $e) => $e['puntual'] !== true)->count(),
                     'atraso_promedio' => $atrasos->isEmpty() ? null : (int) round($atrasos->avg()),
                     'atraso_maximo' => $atrasos->isEmpty() ? null : (int) $atrasos->max(),
                     'recibidas' => $delProveedor->where('estado_final', 'Recibido')->count(),

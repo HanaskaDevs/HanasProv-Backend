@@ -106,7 +106,9 @@ class TurnosSeguidosTest extends TestCase
         $segundo = $this->cita($proveedor, '10:30', 'No_Perecibles');
 
         $this->assertSame(['Programado', 'Programado'], $this->estados('09:30:00', $primero, $segundo));
-        $this->assertSame(['Atrasado', 'Atrasado'], $this->estados('09:31:00', $primero, $segundo));
+        // Margen de puntualidad: hasta 10 min completos sigue sin estar atrasado.
+        $this->assertSame(['Programado', 'Programado'], $this->estados('09:40:59', $primero, $segundo));
+        $this->assertSame(['Atrasado', 'Atrasado'], $this->estados('09:41:00', $primero, $segundo));
         // 40 min después del primero: solo con su hora sería Rechazado.
         $this->assertSame(['Atrasado', 'Atrasado'], $this->estados('10:10:00', $primero, $segundo));
         $this->assertSame(['Atrasado', 'Atrasado'], $this->estados('10:59:59', $primero, $segundo));

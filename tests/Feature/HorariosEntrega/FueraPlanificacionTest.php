@@ -589,8 +589,9 @@ class FueraPlanificacionTest extends TestCase
         $turno = $this->turnoDeHoy('14:00');
         $guardia = $this->crearUsuarioInterno($this->empresa, 'Guardia');
 
-        // Llegó 8 minutos tarde: Atrasado (con 30 de tolerancia también lo sería,
-        // así que se prueba además el corte con el cálculo del estado).
+        // Llegó 8 minutos tarde: dentro del margen de puntualidad de 10 min
+        // (03-dic-2026) es A tiempo; el corte de los 10 min de tolerancia se
+        // prueba además con el cálculo del estado.
         Carbon::setTestNow(self::MARTES.' 14:08');
         $this->postJson("/api/horarios-entrega/{$turno->Id_Horario_Entrega_Proveedor}/marcar-arribo", [], $this->cabecerasComo($guardia, $this->empresa))->assertOk();
 
@@ -600,7 +601,7 @@ class FueraPlanificacionTest extends TestCase
         $fila = HistorialHorarioProveedor::where('Id_Horario', $turno->Id_Horario_Entrega_Proveedor)->where('Fecha', self::MARTES)->first();
         $this->assertNotNull($fila);
         $this->assertSame('1', (string) (int) $fila->Fuera_Planificacion);
-        $this->assertSame('Atrasado', $fila->Puntualidad);
+        $this->assertSame('A tiempo', $fila->Puntualidad);
         $this->assertSame(8, (int) $fila->Min_Atraso);
 
         // Con los 10 min de tolerancia, 12 min tarde es fuera de plazo.

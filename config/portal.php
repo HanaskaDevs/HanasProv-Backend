@@ -260,6 +260,12 @@ return [
 
     'minutos_atrasado_a_rechazado' => (int) env('PORTAL_MINUTOS_ATRASADO_A_RECHAZADO', 30),
 
+    // Margen de puntualidad (03-dic-2026, pedido del usuario): hasta estos
+    // minutos completos después de la cita todavía es "A tiempo" (cita 10:00:
+    // 10:07 y 10:10:59 a tiempo; 10:11 atrasado). Ver
+    // HorarioEntregaProveedor::llegaPuntual. No cambia el Rechazado (30 min).
+    'minutos_gracia_puntualidad' => (int) env('PORTAL_MINUTOS_GRACIA_PUNTUALIDAD', 10),
+
     // Turnos seguidos (03-dic-2026, ver TurnosSeguidos): dos turnos del mismo
     // proveedor el mismo día cuyas horas de llegada están a estos minutos o
     // menos son un solo bloque (un arribo para los dos, y el Rechazado se
