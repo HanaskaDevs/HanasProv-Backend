@@ -17,7 +17,7 @@ class Proveedor extends BaseModel
     public $timestamps = false;
 
     protected $fillable = [
-        'Id_Empresa', 'Id_Estado_Proveedor', 'Ruc', 'Clase_Contribuyente',
+        'Id_Empresa', 'Id_Estado_Proveedor', 'Ruc', 'Es_Internacional', 'Clase_Contribuyente',
         'Razon_Social', 'Nombre_Comercial', 'Email', 'Telefono', 'Direccion',
         'Ciudad', 'Pagina_Web', 'Latitud', 'Longitud',
         'Representante_Legal', 'Correo_Representante', 'Telefono_Representante',
@@ -42,6 +42,9 @@ class Proveedor extends BaseModel
         // condiciones. Con el cast, Eloquent siempre entrega un int real.
         'Id_Estado_Proveedor' => 'integer',
         'Activo' => 'boolean',
+        // Proveedor de importaciones (04-dic-2026): su "Ruc" es la
+        // identificación de su país (ver App\Shared\IdentificacionProveedor).
+        'Es_Internacional' => 'boolean',
         'Latitud' => 'decimal:7',
         'Longitud' => 'decimal:7',
         'Fecha_Registro_Documentacion' => 'datetime',

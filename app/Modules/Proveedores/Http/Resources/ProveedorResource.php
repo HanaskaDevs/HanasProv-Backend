@@ -12,6 +12,7 @@ class ProveedorResource extends JsonResource
         return [
             'id' => $this->Id_Proveedor,
             'ruc' => $this->Ruc,
+            'es_internacional' => (bool) $this->Es_Internacional,
             'razon_social' => $this->Razon_Social,
             'nombre_comercial' => $this->Nombre_Comercial,
             'email' => $this->Email,

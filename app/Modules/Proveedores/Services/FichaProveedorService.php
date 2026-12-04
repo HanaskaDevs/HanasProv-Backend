@@ -160,6 +160,9 @@ class FichaProveedorService
     {
         $proveedor->forceFill([
             'Ruc' => $data['ruc'],
+            // Solo si el formulario la mandó: una app vieja que no conoce la
+            // casilla no debe volver nacional a un proveedor internacional.
+            ...(array_key_exists('es_internacional', $data) ? ['Es_Internacional' => (bool) $data['es_internacional']] : []),
             'Clase_Contribuyente' => $data['clase_contribuyente'] ?? null,
             'Razon_Social' => $data['razon_social'],
             'Nombre_Comercial' => $data['nombre_comercial'] ?? null,

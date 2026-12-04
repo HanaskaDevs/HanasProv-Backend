@@ -146,6 +146,7 @@ class AuthController extends Controller
                 'cargo' => $request->validated('cargo'),
                 'telefono' => $request->validated('telefono'),
                 'ruc' => $request->validated('ruc'),
+                'es_internacional' => $request->boolean('es_internacional'),
                 'razon_social' => $request->validated('razon_social'),
             ],
         );

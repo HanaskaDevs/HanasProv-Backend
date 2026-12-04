@@ -2,6 +2,7 @@
 
 namespace App\Modules\Auth\Http\Requests;
 
+use App\Shared\IdentificacionProveedor;
 use App\Shared\ReglaPasswordSegura;
 use Illuminate\Foundation\Http\FormRequest;
 
@@ -10,6 +11,20 @@ class ActivarCuentaRequest extends FormRequest
     public function authorize(): bool
     {
         return true;
+    }
+
+    /**
+     * La identificación del proveedor internacional se guarda en mayúsculas
+     * y sin espacios (IdentificacionProveedor::normalizar). El RUC nacional
+     * solo se recorta: un espacio pegado al copiarlo no debe rechazarlo.
+     */
+    protected function prepareForValidation(): void
+    {
+        if (is_string($this->input('ruc'))) {
+            $this->merge([
+                'ruc' => IdentificacionProveedor::normalizar($this->input('ruc'), $this->boolean('es_internacional')),
+            ]);
+        }
     }
 
     public function rules(): array
@@ -32,9 +47,11 @@ class ActivarCuentaRequest extends FormRequest
             // Proveedor; como eso depende de consultar la base, la exigencia
             // real vive en UsuarioService (mismo criterio que los 3 de
             // arriba). Acá solo se valida el FORMATO de lo que venga.
-            // El 'size:13' solo mide el largo: sin el regex, un RUC de 13
-            // LETRAS pasaba la validación y se guardaba en la ficha.
-            'ruc' => ['nullable', 'string', 'size:13', 'regex:/^\d{13}$/'],
+            // Nacional: 13 dígitos, como siempre. Internacional (casilla
+            // 'es_internacional', 04-dic-2026): identificación de su país,
+            // letras y números de 5 a 20 (ver App\Shared\IdentificacionProveedor).
+            'es_internacional' => ['nullable', 'boolean'],
+            'ruc' => ['nullable', 'string', IdentificacionProveedor::regla(fn () => $this->boolean('es_internacional'))],
             // La razón social SÍ admite números y signos, porque los nombres
             // legales los usan de verdad ("Comercial 2000 S.A.", "AGRO & MAR
             // CÍA. LTDA."). Lo que no admite es '<' ni '>': sin esta regla
@@ -49,8 +66,6 @@ class ActivarCuentaRequest extends FormRequest
             'nombre_completo.regex' => 'El nombre completo solo puede tener letras.',
             'cargo.regex' => 'El cargo solo puede tener letras.',
             'telefono.regex' => 'El teléfono debe tener entre 7 y 15 dígitos, sin letras ni signos.',
-            'ruc.size' => 'El RUC debe tener exactamente 13 dígitos.',
-            'ruc.regex' => 'El RUC solo puede tener números.',
             'razon_social.regex' => 'La razón social solo puede tener letras, números y los signos . , & / ( ) - \'',
             'password_nueva.min' => ReglaPasswordSegura::descripcion(),
             'password_nueva.numbers' => ReglaPasswordSegura::descripcion(),

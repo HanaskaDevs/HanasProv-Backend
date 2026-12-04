@@ -1275,7 +1275,9 @@ if ((int) $data['id_rol'] === (int) $idRolProveedor) {
 
         if ($creaFichaDeProveedor) {
             $faltantesProveedor = [];
-            if (empty($datosPerfil['ruc'])) $faltantesProveedor['ruc'] = ['El RUC es requerido.'];
+            if (empty($datosPerfil['ruc'])) {
+                $faltantesProveedor['ruc'] = [! empty($datosPerfil['es_internacional']) ? 'El número de identificación es requerido.' : 'El RUC es requerido.'];
+            }
             if (empty($datosPerfil['razon_social'])) $faltantesProveedor['razon_social'] = ['La razón social es requerida.'];
 
             if ($faltantesProveedor) {
@@ -1316,6 +1318,9 @@ if ((int) $data['id_rol'] === (int) $idRolProveedor) {
                     $datosFicha = [
                         'Ruc' => $datosPerfil['ruc'],
                         'Razon_Social' => $datosPerfil['razon_social'],
+                        // Proveedor de importaciones (04-dic-2026): su
+                        // identificación no es un RUC de 13 dígitos.
+                        'Es_Internacional' => ! empty($datosPerfil['es_internacional']),
                     ];
 
                     if ($proveedor) {
@@ -1573,7 +1578,7 @@ if ((int) $data['id_rol'] === (int) $idRolProveedor) {
 
         if ($yaExiste) {
             throw ValidationException::withMessages([
-                'ruc' => ['Ya existe un proveedor registrado con este RUC. Contacta al administrador del portal.'],
+                'ruc' => ['Ya existe un proveedor registrado con esta identificación. Contacta al administrador del portal.'],
             ]);
         }
     }

@@ -67,6 +67,7 @@ class FichaProveedorResource extends JsonResource
 
             'seccion_1' => [
                 'ruc' => $this->Ruc,
+                'es_internacional' => (bool) $this->Es_Internacional,
                 'clase_contribuyente' => $this->Clase_Contribuyente,
                 'razon_social' => $this->Razon_Social,
                 'nombre_comercial' => $this->Nombre_Comercial,

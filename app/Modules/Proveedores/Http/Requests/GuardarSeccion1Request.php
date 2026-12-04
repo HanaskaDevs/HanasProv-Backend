@@ -2,6 +2,8 @@
 
 namespace App\Modules\Proveedores\Http\Requests;
 
+use App\Modules\Proveedores\Models\Proveedor;
+use App\Shared\IdentificacionProveedor;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -16,10 +18,48 @@ class GuardarSeccion1Request extends FormRequest
         return true;
     }
 
+    /** Mismo criterio que la activación: ver IdentificacionProveedor::normalizar. */
+    protected function prepareForValidation(): void
+    {
+        if (is_string($this->input('ruc'))) {
+            $this->merge(['ruc' => IdentificacionProveedor::normalizar($this->input('ruc'), $this->esInternacional())]);
+        }
+    }
+
+    /**
+     * ¿Proveedor internacional? Lo dice la casilla del formulario; si no
+     * viene (una app vieja que no la conoce), vale lo que ya está guardado,
+     * para no exigirle un RUC de 13 dígitos a quien se registró como
+     * internacional.
+     */
+    public function esInternacional(): bool
+    {
+        if ($this->has('es_internacional')) {
+            return $this->boolean('es_internacional');
+        }
+
+        // Edición interna (Compras): el proveedor viene en la ruta.
+        $idProveedor = $this->route('proveedor');
+        if ($idProveedor !== null) {
+            return (bool) Proveedor::whereKey((int) $idProveedor)->value('Es_Internacional');
+        }
+
+        // Mi Ficha: el del usuario en la empresa activa.
+        $usuario = $this->user();
+        $idEmpresa = (int) $this->attributes->get('id_empresa_activa');
+
+        return $usuario !== null && $usuario->Tipo_Usuario === 'Proveedor' && (bool) $usuario->proveedores()
+            ->where('Proveedor.Id_Empresa', $idEmpresa)
+            ->value('Proveedor.Es_Internacional');
+    }
+
     public function rules(): array
     {
         return [
-            'ruc' => ['required', 'string', 'size:13'],
+            // Nacional: 13 dígitos. Internacional (04-dic-2026): letras y
+            // números de 5 a 20 (App\Shared\IdentificacionProveedor).
+            'es_internacional' => ['sometimes', 'boolean'],
+            'ruc' => ['required', 'string', IdentificacionProveedor::regla(fn () => $this->esInternacional())],
             // Tiene que ser un Código real del catálogo de Grupos de
             // impuesto: es el valor que se postea a BC, y cualquier otra
             // cosa (texto libre, como era antes) haría que BC rechace el

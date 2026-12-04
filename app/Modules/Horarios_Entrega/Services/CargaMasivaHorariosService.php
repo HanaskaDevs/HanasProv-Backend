@@ -418,6 +418,13 @@ class CargaMasivaHorariosService
         // veces trae el Excel. Un RUC que empieza con 0 y Excel guardó
         // como número llega con 12 dígitos: se completa el cero.
         if ($identificador === 'ruc') {
+            // Proveedor internacional (04-dic-2026): su identificación puede
+            // llevar letras; se deja como se guarda (mayúsculas, sin
+            // espacios) en vez de quedarse solo con los dígitos.
+            if (preg_match('/\p{L}/u', $texto)) {
+                return mb_strtoupper(preg_replace('/\s+/', '', $texto));
+            }
+
             $digitos = preg_replace('/\D/', '', $texto);
 
             return strlen($digitos) === 12 ? '0'.$digitos : ($digitos !== '' ? $digitos : null);

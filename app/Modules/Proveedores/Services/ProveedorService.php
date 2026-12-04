@@ -78,6 +78,7 @@ class ProveedorService
         // (no están en $fillable) y el proveedor quedaba sin RUC ni nombre.
         return Proveedor::create([
             'Ruc' => $datos['ruc'],
+            'Es_Internacional' => (bool) ($datos['es_internacional'] ?? false),
             'Razon_Social' => $datos['razon_social'],
             'Email' => $datos['email'],
             'Id_Empresa' => $idEmpresa,

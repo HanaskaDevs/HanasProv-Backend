@@ -164,7 +164,10 @@ class SincronizacionProveedorBcService
         $encontrados = $this->bc->consultar(
             $company,
             config('bc.servicios.ficha_proveedor'),
-            "noIdentificacion eq '{$ruc}'"
+            // En OData la comilla se escapa duplicándola. El formato de la
+            // identificación ya no deja pasar comillas, pero desde el
+            // 04-dic-2026 admite letras y no cuesta nada cerrar la puerta.
+            "noIdentificacion eq '".str_replace("'", "''", $ruc)."'"
         );
 
         return $encontrados[0] ?? null;
