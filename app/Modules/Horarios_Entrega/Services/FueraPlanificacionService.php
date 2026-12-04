@@ -18,7 +18,8 @@ use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
  * Compras agenda en Business Central (extensión Calendario_Portal_
  * Proveedores, página "Pedidos fuera de planificación") turnos sueltos para
  * esta semana, con los mismos campos del calendario: clasificación, día,
- * proveedor, andén y hora de llegada, más la duración (20, 40 o 60 min).
+ * proveedor, andén y hora de llegada, más la duración (15, 30, 45 o 60 min
+ * desde el 04-dic-2026; antes 20, 40 o 60).
  * BC los manda acá y se guardan en Horario_Entrega_Proveedor con
  * Fecha_Fuera_Planificacion: desde ahí el seguimiento de hoy, el Modo TV, el
  * aviso a Calidad, la recepción en bodega y el historial los tratan como a
@@ -26,8 +27,9 @@ use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
  *
  * REGLAS (config('portal.fuera_planificacion'); las mismas valida BC):
  *  - Solo dentro de las ventanas de cada clasificación y día.
- *  - Duración 20, 40 o 60 min, y el turno termina a la hora de cierre o
- *    antes (cierre 16:00: a las 15:50 no cabe uno de 20).
+ *  - Duración 15, 30, 45 o 60 min, y el turno termina a la hora de cierre
+ *    o antes (cierre 16:00: a las 15:50 no cabe uno de 15). 20 y 40 se
+ *    siguen aceptando para los turnos agendados antes del cambio.
  *  - Un turno a la vez por clasificación (bodega y andén no cuentan), solo
  *    entre turnos fuera de planificación: el calendario semanal no cuenta.
  *  - El Guardia marca el arribo hasta 10 min tarde; después, nada (ver
@@ -93,10 +95,23 @@ class FueraPlanificacionService
         return (array) config('portal.fuera_planificacion.ventanas', []);
     }
 
-    /** @return array<int, int> */
+    /** Las duraciones que se ofrecen (15, 30, 45, 60). @return array<int, int> */
     public function duraciones(): array
     {
-        return array_map('intval', (array) config('portal.fuera_planificacion.duraciones', [20, 40, 60]));
+        return array_map('intval', (array) config('portal.fuera_planificacion.duraciones', [15, 30, 45, 60]));
+    }
+
+    /**
+     * Las que se ACEPTAN: las ofrecidas más las de antes del 04-dic-2026
+     * (20 y 40), para que un turno ya agendado que BC vuelve a mandar no
+     * salga con error. @return array<int, int>
+     */
+    public function duracionesAceptadas(): array
+    {
+        return array_values(array_unique(array_merge(
+            $this->duraciones(),
+            array_map('intval', (array) config('portal.fuera_planificacion.duraciones_anteriores', [])),
+        )));
     }
 
     /**
@@ -112,7 +127,7 @@ class FueraPlanificacionService
             return "{$etiqueta} no recibe pedidos fuera de planificación el ".mb_strtolower($diaVisible).'.';
         }
 
-        if (! in_array($duracion, $this->duraciones(), true)) {
+        if (! in_array($duracion, $this->duracionesAceptadas(), true)) {
             return 'La duración del turno tiene que ser de '.implode(', ', $this->duraciones()).' minutos.';
         }
 

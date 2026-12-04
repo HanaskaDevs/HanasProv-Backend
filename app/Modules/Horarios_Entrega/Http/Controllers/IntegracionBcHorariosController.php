@@ -127,7 +127,7 @@ class IntegracionBcHorariosController extends Controller
      *
      * turnos[]: id_bc (Nº de movimiento en BC), clasificacion, dia_entrega,
      * fecha (AAAA-MM-DD, calculada en BC), codigo_bc, anden_puerta,
-     * hora_llegada (HH:MM), duracion_min (20, 40 o 60).
+     * hora_llegada (HH:MM), duracion_min (15, 30, 45 o 60; 20 y 40 solo para turnos ya agendados).
      */
     public function sincronizarFueraPlanificacion(Request $request): JsonResponse
     {

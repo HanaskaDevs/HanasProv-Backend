@@ -294,8 +294,13 @@ return [
     | - Un solo turno a la vez por CLASIFICACIÓN (sin importar la bodega ni el
     |   andén) y solo entre turnos fuera de planificación: el calendario
     |   semanal no cuenta (decisiones del usuario).
-    | - Duración 20, 40 o 60 min, y el turno tiene que TERMINAR a la hora de
-    |   cierre o antes: si cierra a las 16:00, a las 15:50 no cabe uno de 20.
+    | - Duración 15, 30, 45 o 60 min (desde el 04-dic-2026, pedido del
+    |   usuario: muchas recepciones toman menos; antes 20, 40 o 60), y el
+    |   turno tiene que TERMINAR a la hora de cierre o antes: si cierra a las
+    |   16:00, a las 15:50 no cabe uno de 15.
+    |   'duraciones_anteriores' (20 y 40) se siguen aceptando SOLO para que
+    |   los turnos ya agendados con esas duraciones, que BC vuelve a mandar
+    |   en cada sincronización, no salgan con error. No se ofrecen.
     | - El Guardia puede marcar el arribo hasta 'tolerancia_minutos' después
     |   de la hora del turno (10, inclusive). Pasado eso no se registra y no
     |   hay solicitud de aprobación (decisión del usuario: bloqueo total).
@@ -307,7 +312,8 @@ return [
     */
     'fuera_planificacion' => [
         'tolerancia_minutos' => (int) env('PORTAL_FUERA_PLANIFICACION_TOLERANCIA_MIN', 10),
-        'duraciones' => [20, 40, 60],
+        'duraciones' => [15, 30, 45, 60],
+        'duraciones_anteriores' => [20, 40],
         // Clasificación => día => [apertura, cierre] en 'HH:MM'.
         'ventanas' => [
             'Perecibles' => [

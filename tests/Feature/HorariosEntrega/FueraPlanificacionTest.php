@@ -181,10 +181,24 @@ class FueraPlanificacionTest extends TestCase
         $this->assertStringContainsString('no recibe', $s->motivoFueraDeVentana('Perecibles', 'Lunes', '15:00', 20));
         $this->assertStringContainsString('no recibe', $s->motivoFueraDeVentana('Fruver', 'Domingo', '15:00', 20));
 
-        // Solo 20, 40 o 60.
-        foreach ([0, 10, 30, 45, 90] as $duracion) {
-            $this->assertStringContainsString('20, 40, 60', $s->motivoFueraDeVentana('Perecibles', 'Jueves', '15:00', $duracion));
+        // Desde el 04-dic-2026: 15, 30, 45 o 60 (las que se ofrecen) ...
+        foreach ([15, 30, 45, 60] as $duracion) {
+            $this->assertNull($s->motivoFueraDeVentana('Perecibles', 'Jueves', '15:00', $duracion), "{$duracion} min");
         }
+        // ... y 20 y 40 se siguen aceptando para los turnos ya agendados.
+        foreach ([20, 40] as $duracion) {
+            $this->assertNull($s->motivoFueraDeVentana('Perecibles', 'Jueves', '15:00', $duracion), "{$duracion} min");
+        }
+        foreach ([0, 10, 25, 50, 90] as $duracion) {
+            $this->assertStringContainsString('15, 30, 45, 60', $s->motivoFueraDeVentana('Perecibles', 'Jueves', '15:00', $duracion));
+        }
+
+        // Con 15 min cabe más tarde: cierra a las 16:00, a las 15:45 cabe uno de 15 y a las 15:50 no.
+        $this->assertNull($s->motivoFueraDeVentana('No_Perecibles', 'Viernes', '15:45', 15));
+        $this->assertNotNull($s->motivoFueraDeVentana('No_Perecibles', 'Viernes', '15:50', 15));
+
+        // La semana que ve el frontend ofrece solo las nuevas.
+        $this->assertSame([15, 30, 45, 60], $s->duraciones());
     }
 
     // ------------------------------------------------------------------
@@ -297,7 +311,7 @@ class FueraPlanificacionTest extends TestCase
         $respuesta = $this->enviar([
             $this->turno(401, $codigo),                                                                 // ok
             $this->turno(402, $codigo, ['clasificacion' => 'No_Perecibles', 'dia_entrega' => 'Viernes', 'fecha' => self::VIERNES, 'hora_llegada' => '15:50']), // pasa el cierre
-            $this->turno(403, $codigo, ['duracion_min' => 30]),                                         // duración
+            $this->turno(403, $codigo, ['duracion_min' => 25]),                                         // duración
             $this->turno(404, 'NO-EXISTE-'.Str::random(5)),                                             // proveedor
             $this->turno(405, $codigo, ['fecha' => self::VIERNES]),                                     // fecha no es el jueves
             $this->turno(406, $codigo, ['clasificacion' => 'Fruver', 'dia_entrega' => 'Lunes', 'fecha' => self::LUNES, 'hora_llegada' => '14:00']), // ya pasó
@@ -312,7 +326,7 @@ class FueraPlanificacionTest extends TestCase
 
         $mensajes = collect($respuesta->json('turnos'))->pluck('mensaje', 'id_bc');
         $this->assertStringContainsString('después del cierre de las 16:00', $mensajes[402]);
-        $this->assertStringContainsString('20, 40, 60', $mensajes[403]);
+        $this->assertStringContainsString('15, 30, 45, 60', $mensajes[403]);
         $this->assertStringContainsString('no está en los proveedores', $mensajes[404]);
         $this->assertStringContainsString('no es el jueves de esta semana', $mensajes[405]);
         $this->assertStringContainsString('ya pasó', $mensajes[406]);
