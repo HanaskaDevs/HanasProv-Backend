@@ -234,6 +234,9 @@ class HistorialProveedoresTest extends TestCase
 
         $estado = $this->entregaRegistrada($empresa, $proveedor, now()->toDateString(), '05:00', '05:04', '05:45');
         $estado->horario->update(['Hora_Salida' => '07:00']);
+        // Recibido 40 segundos después de la recepción: el tiempo de
+        // recepción va en segundos (en minutos saldría 0).
+        $estado->update(['Hora_Entregado_Real' => now()->toDateString().' 05:45:40']);
 
         $datos = $this->getJson('/api/reportes/historial-proveedores', $this->cabecerasComo($compras, $empresa))
             ->assertSuccessful()
@@ -242,10 +245,12 @@ class HistorialProveedoresTest extends TestCase
         $entrega = collect($datos['entregas'])->firstWhere('id_proveedor', $proveedor->Id_Proveedor);
         $this->assertSame('05:45', $entrega['hora_recepcion']);
         $this->assertSame(41, $entrega['minutos_espera']);
+        $this->assertSame(40, $entrega['segundos_recepcion']);
         $this->assertSame('07:00', $entrega['hora_salida']);
 
         $resumen = collect($datos['por_proveedor'])->firstWhere('id_proveedor', $proveedor->Id_Proveedor);
         $this->assertSame(41, $resumen['espera_promedio']);
+        $this->assertSame(1, $resumen['recepcion_promedio']); // 40 s redondea a 1 min
     }
 
     /**

@@ -222,6 +222,13 @@ class HistorialEntregasService
             'minutos_espera' => ($arribo && $estado->Hora_Recepcion_Real)
                 ? (int) round($arribo->diffInSeconds($estado->Hora_Recepcion_Real, false) / 60)
                 : null,
+            // Tiempo de recepción (04-dic-2026): del primer producto
+            // registrado en bodega al cierre. En segundos, porque muchas
+            // recepciones duran menos de un minuto en el sistema: el
+            // operario cuenta primero y registra todo al final (estudio
+            // 2026-12-04-estudio-wms-tiempos). Null si falta una de las dos
+            // horas o si el cierre quedó antes (marca manual).
+            'segundos_recepcion' => $this->segundosRecepcion($estado),
             'nro_documento_bc' => $estado->Nro_Documento_Bc,
             'estado_final' => $this->estadoFinal($estado),
             'aprobacion' => null,
@@ -318,6 +325,7 @@ class HistorialEntregasService
             'hora_recepcion' => null,
             'hora_entregado' => null,
             'minutos_espera' => null,
+            'segundos_recepcion' => null,
             'nro_documento_bc' => null,
             'estado_final' => $llegoAtrasado ? self::RECHAZADO_ATRASADO : self::RECHAZADO_NO_LLEGO,
             // Pendiente / Rechazada: en qué quedó la solicitud de arribo tardío.
@@ -328,6 +336,21 @@ class HistorialEntregasService
                 default => null,
             },
         ];
+    }
+
+    /** Segundos entre la recepción (primer registro) y el recibido (cierre); null si no se puede saber. */
+    protected function segundosRecepcion(HorarioEntregaEstadoDiario $estado): ?int
+    {
+        $inicio = $estado->Hora_Recepcion_Real;
+        $fin = $estado->Hora_Entregado_Real;
+
+        if (! $inicio || ! $fin) {
+            return null;
+        }
+
+        $segundos = (int) $inicio->diffInSeconds($fin, false);
+
+        return $segundos >= 0 ? $segundos : null;
     }
 
     /** '07:30:00' o '07:30:00.0000000' -> '07:30'. */
@@ -407,6 +430,10 @@ class HistorialEntregasService
                     'espera_promedio' => ($esperas = $delProveedor->pluck('minutos_espera')->filter(fn ($m) => $m !== null && $m >= 0))->isEmpty()
                         ? null
                         : (int) round($esperas->avg()),
+                    // Promedio del tiempo de recepción, en minutos (04-dic-2026).
+                    'recepcion_promedio' => ($recepciones = $delProveedor->pluck('segundos_recepcion')->filter(fn ($s) => $s !== null))->isEmpty()
+                        ? null
+                        : (int) round($recepciones->avg() / 60),
                 ];
             })
             ->sortByDesc(fn (array $p) => $p['atraso_promedio'] ?? -9999)

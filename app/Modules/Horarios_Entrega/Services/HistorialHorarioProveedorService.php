@@ -103,7 +103,7 @@ class HistorialHorarioProveedorService
     /** Lo que se sigue moviendo después del día (llegadas, aprobaciones, recepción). */
     private const CAMPOS_MOVIMIENTO = [
         'Hora_Arribo', 'Min_Atraso', 'Llego', 'Puntualidad', 'Estado', 'Aprobacion',
-        'Hora_Recepcion', 'Hora_Recibido', 'Min_Espera', 'Min_Descarga',
+        'Hora_Recepcion', 'Hora_Recibido', 'Min_Espera', 'Min_Descarga', 'Tiempo_Recepcion',
     ];
 
     /**
@@ -395,6 +395,9 @@ class HistorialHorarioProveedorService
             'Hora_Recibido' => $recibido?->format('H:i:s'),
             'Min_Espera' => ($arribo && $recepcion) ? intdiv((int) $arribo->diffInSeconds($recepcion, false), 60) : null,
             'Min_Descarga' => ($recepcion && $recibido) ? intdiv((int) $recepcion->diffInSeconds($recibido, false), 60) : null,
+            // Lo mismo que Min_Descarga pero exacto, hh:mm:ss (04-dic-2026):
+            // en minutos truncados una recepción de 40 segundos salía 0.
+            'Tiempo_Recepcion' => $this->duracion($recepcion, $recibido),
             'Fuera_Planificacion' => $horario->esFueraDePlanificacion() ? 1 : 0,
         ];
     }
@@ -485,6 +488,22 @@ class HistorialHorarioProveedorService
         $valor = trim((string) $valor);
 
         return $valor === '' ? null : $valor;
+    }
+
+    /** Duración entre dos horas como 'hh:mm:ss' (TIME(0)); null si falta alguna o el fin quedó antes. */
+    private function duracion(?CarbonInterface $inicio, ?CarbonInterface $fin): ?string
+    {
+        if (! $inicio || ! $fin) {
+            return null;
+        }
+
+        $segundos = (int) $inicio->diffInSeconds($fin, false);
+
+        if ($segundos < 0 || $segundos >= 86400) {
+            return null;
+        }
+
+        return sprintf('%02d:%02d:%02d', intdiv($segundos, 3600), intdiv($segundos % 3600, 60), $segundos % 60);
     }
 
     /** Para comparar lo guardado con lo calculado: el driver devuelve todo como texto. */
