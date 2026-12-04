@@ -88,6 +88,14 @@ class HorarioEntregaService
     public const ESTADO_EN_RECEPCION = 'En_Recepcion';
     public const ESTADO_RECIBIDO = 'Recibido';
 
+    /**
+     * El proveedor tiene horario hoy pero NINGUNA orden de compra con entrega
+     * hoy (04-dic-2026, pedido del usuario): no se lo muestra como Atrasado,
+     * Rechazado ni "No llegó", porque no tenía nada que traer. Solo lo pone
+     * listarDeHoy y solo cuando BC lo confirma (ver PedidosDelDiaService).
+     */
+    public const ESTADO_SIN_PEDIDO = 'Sin_Pedido';
+
     /** Modo TV: cuántos días mira la fecha de registro del pedido, CONTANDO HOY (04-nov-2026: 7 = hoy y los 6 anteriores). */
     public const DIAS_PEDIDOS_MODO_TV = 7;
 
@@ -444,15 +452,35 @@ class HorarioEntregaService
             ->map(fn ($id) => (int) $id)
             ->flip();
 
+        // ¿Tiene orden de compra con entrega hoy? y en qué bodegas (04-dic-2026).
+        $pedidosHoy = app(PedidosDelDiaService::class)
+            ->porProveedor($idEmpresa, $horarios->pluck('proveedor')->filter()->unique('Id_Proveedor')->values(), $hoy->toDateString());
+
         return $horarios
-            ->map(function (HorarioEntregaProveedor $h) use ($codigosBc, $estadosDelDia, $idsConSolicitudPendiente, $bloques, $hoy) {
+            ->map(function (HorarioEntregaProveedor $h) use ($codigosBc, $estadosDelDia, $idsConSolicitudPendiente, $bloques, $hoy, $pedidosHoy) {
                 $id = (int) $h->Id_Horario_Entrega_Proveedor;
                 $estadoDiario = $estadosDelDia->get($id);
                 $bloque = $bloques[$id] ?? TurnosSeguidos::solo($h);
+                $estado = $this->calcularEstado($h, $estadoDiario, $hoy, $bloque);
+                $infoPedidos = $pedidosHoy[(int) $h->Id_Proveedor] ?? null;
+
+                // Sin orden para hoy (confirmado en BC) y sin arribo: no es un
+                // atraso ni un rechazo. Un turno fuera de planificación se creó
+                // para una orden concreta, así que nunca cae acá; y si el
+                // proveedor igual llegó (Arribo/En_Recepcion/Recibido), manda
+                // lo que pasó de verdad.
+                if ($infoPedidos !== null && ! $infoPedidos['con_pedido'] && $h->Fecha_Fuera_Planificacion === null
+                    && in_array($estado, [self::ESTADO_PROGRAMADO, self::ESTADO_ATRASADO, self::ESTADO_RECHAZADO], true)) {
+                    $estado = self::ESTADO_SIN_PEDIDO;
+                }
 
                 return [
                     ...$this->serializar($h, $codigosBc),
-                    'estado' => $this->calcularEstado($h, $estadoDiario, $hoy, $bloque),
+                    'estado' => $estado,
+                    // null = no se pudo saber (sin RUC, RUC que no está en BC o BC caído).
+                    'tiene_pedido_hoy' => $infoPedidos['con_pedido'] ?? null,
+                    'bodegas' => $infoPedidos['bodegas'] ?? [],
+                    'pedidos_bc' => $infoPedidos['pedidos'] ?? [],
                     'hora_arribo_real' => $estadoDiario?->Hora_Arribo_Real?->format('H:i'),
                     'hora_recepcion_real' => $estadoDiario?->Hora_Recepcion_Real?->format('H:i'),
                     'hora_recibido_real' => $estadoDiario?->Hora_Entregado_Real?->format('H:i'),
@@ -466,6 +494,9 @@ class HorarioEntregaService
                 ];
             })
             ->filter(fn (array $fila) => $incluirRecibidos || $fila['estado'] !== self::ESTADO_RECIBIDO)
+            // El Modo TV muestra solo a quien tiene algo que entregar: un
+            // proveedor sin orden hoy no va ni a "Programados" ni a "No llegaron".
+            ->filter(fn (array $fila) => ! $soloConPedidosRecientes || $fila['estado'] !== self::ESTADO_SIN_PEDIDO)
             ->sort(fn ($a, $b) => strcmp($a['hora_llegada'] ?? '', $b['hora_llegada'] ?? ''))
             ->values();
     }
