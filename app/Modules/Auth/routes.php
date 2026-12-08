@@ -125,6 +125,8 @@ Route::prefix('usuarios')
             ->middleware('throttle:30,1');
         Route::post('/{usuario}/empresas', [UsuarioController::class, 'agregarEmpresa']);
         Route::put('/{usuario}/email', [UsuarioController::class, 'actualizarEmail']);
+        // Proveedor internacional: solo lo marca el personal interno (08-dic-2026).
+        Route::put('/{usuario}/internacional', [UsuarioController::class, 'actualizarInternacional']);
         Route::put('/{usuario}/empresas/{empresa}', [UsuarioController::class, 'actualizarRolEnEmpresa']);
         Route::put('/{usuario}/empresas/{empresa}/bodegas', [UsuarioController::class, 'actualizarBodegasEnEmpresa']);
         Route::delete('/{usuario}/empresas/{empresa}', [UsuarioController::class, 'quitarAccesoEmpresa']);

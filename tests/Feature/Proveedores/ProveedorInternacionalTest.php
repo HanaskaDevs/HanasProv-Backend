@@ -16,14 +16,18 @@ use Illuminate\Support\Str;
 use Tests\TestCase;
 
 /**
- * Proveedores INTERNACIONALES (04-dic-2026, pedido del usuario): con la
- * casilla "proveedor internacional" se registran con la identificación de
- * su país (letras, otro largo). Sin la casilla, el RUC sigue exigiendo 13
- * dígitos como siempre.
+ * Proveedores INTERNACIONALES (04-dic-2026, pedido del usuario): se
+ * registran con la identificación de su país (letras, otro largo); los
+ * nacionales siguen con el RUC de 13 dígitos.
  *
- * Requiere la migración 2026_12_04_090000_proveedor_internacional
- * (Proveedor.Es_Internacional) y la 2026_12_08_100000_identificacion_internacional_50
- * (Ruc VARCHAR(50)).
+ * Desde el 08-dic-2026 la marca la pone el PERSONAL INTERNO en la cuenta
+ * (Usuarios externos: alta y Editar), no el proveedor: lo que él mande en
+ * 'es_internacional' al activar o en su ficha se ignora.
+ *
+ * Requiere las migraciones 2026_12_04_090000_proveedor_internacional
+ * (Proveedor.Es_Internacional), 2026_12_08_100000_identificacion_internacional_50
+ * (Ruc VARCHAR(50)) y 2026_12_08_110000_usuario_es_internacional
+ * (Usuario.Es_Internacional).
  */
 class ProveedorInternacionalTest extends TestCase
 {
@@ -62,7 +66,8 @@ class ProveedorInternacionalTest extends TestCase
     }
 
     // ---------------------------------------------------------------
-    // Activación de la cuenta
+    // Activación de la cuenta (08-dic-2026: la marca la pone el personal
+    // interno en la cuenta; lo que mande el proveedor se ignora)
     // ---------------------------------------------------------------
 
     public function test_un_proveedor_nacional_sigue_necesitando_13_digitos(): void
@@ -77,7 +82,6 @@ class ProveedorInternacionalTest extends TestCase
 
         $this->postJson('/api/auth/activar-cuenta', [
             ...$this->datosActivacion($usuario, $codigo),
-            'es_internacional' => false,
             'ruc' => '12345678901',
             'razon_social' => 'NACIONAL S.A.',
         ])->assertStatus(422)->assertJsonValidationErrors('ruc');
@@ -85,14 +89,40 @@ class ProveedorInternacionalTest extends TestCase
         $this->assertSame(0, $usuario->fresh()->proveedores()->count());
     }
 
-    public function test_un_proveedor_internacional_activa_con_su_identificacion(): void
+    public function test_un_nacional_no_puede_declararse_internacional_al_activar(): void
     {
         [$usuario, $codigo] = $this->usuarioPorActivar();
-        $identificacion = 'cn91310000'.Str::upper(Str::random(6));
 
         $this->postJson('/api/auth/activar-cuenta', [
             ...$this->datosActivacion($usuario, $codigo),
             'es_internacional' => true,
+            'ruc' => 'US1234567',
+            'razon_social' => 'FALSO EXTRANJERO S.A.',
+        ])->assertStatus(422)->assertJsonValidationErrors('ruc');
+
+        $this->assertSame(0, $usuario->fresh()->proveedores()->count());
+    }
+
+    public function test_validar_codigo_avisa_si_la_cuenta_es_internacional(): void
+    {
+        [$nacional, $codigoNacional] = $this->usuarioPorActivar();
+        [$internacional, $codigoInternacional] = $this->usuarioPorActivar(internacional: true);
+
+        $this->postJson('/api/auth/validar-codigo', ['email' => $nacional->Email, 'codigo' => $codigoNacional])
+            ->assertOk()->assertJsonPath('es_internacional', false);
+
+        $this->postJson('/api/auth/validar-codigo', ['email' => $internacional->Email, 'codigo' => $codigoInternacional])
+            ->assertOk()->assertJsonPath('es_internacional', true);
+    }
+
+    public function test_un_proveedor_internacional_activa_con_su_identificacion(): void
+    {
+        [$usuario, $codigo] = $this->usuarioPorActivar(internacional: true);
+        $identificacion = 'cn91310000'.Str::upper(Str::random(6));
+
+        // Sin 'es_internacional' en la petición: vale la marca de la cuenta.
+        $this->postJson('/api/auth/activar-cuenta', [
+            ...$this->datosActivacion($usuario, $codigo),
             'ruc' => $identificacion,
             'razon_social' => 'SHANGHAI FOODS CO. LTD.',
         ])->assertOk();
@@ -100,18 +130,17 @@ class ProveedorInternacionalTest extends TestCase
         $proveedor = $usuario->fresh()->proveedores()->first();
         $this->assertNotNull($proveedor);
         $this->assertSame(Str::upper($identificacion), $proveedor->Ruc, 'Se guarda en mayúsculas.');
-        $this->assertTrue((bool) $proveedor->Es_Internacional);
+        $this->assertTrue((bool) $proveedor->Es_Internacional, 'La ficha copia la marca de la cuenta.');
     }
 
     /** 08-dic-2026: el tope subió de 20 a 50; esto falla si la columna sigue en VARCHAR(20). */
     public function test_una_identificacion_internacional_de_50_caracteres_se_guarda_completa(): void
     {
-        [$usuario, $codigo] = $this->usuarioPorActivar();
+        [$usuario, $codigo] = $this->usuarioPorActivar(internacional: true);
         $identificacion = 'INT-'.Str::upper(Str::random(46));
 
         $this->postJson('/api/auth/activar-cuenta', [
             ...$this->datosActivacion($usuario, $codigo),
-            'es_internacional' => true,
             'ruc' => $identificacion,
             'razon_social' => 'IDENTIFICACION LARGA LTD.',
         ])->assertOk();
@@ -122,18 +151,16 @@ class ProveedorInternacionalTest extends TestCase
 
     public function test_un_internacional_con_identificacion_mal_formada_se_rechaza(): void
     {
-        [$usuario, $codigo] = $this->usuarioPorActivar();
+        [$usuario, $codigo] = $this->usuarioPorActivar(internacional: true);
 
         $this->postJson('/api/auth/activar-cuenta', [
             ...$this->datosActivacion($usuario, $codigo),
-            'es_internacional' => true,
             'ruc' => 'AB<1>',
             'razon_social' => 'MAL FORMADO LTD.',
         ])->assertStatus(422)->assertJsonValidationErrors('ruc');
 
         $this->postJson('/api/auth/activar-cuenta', [
             ...$this->datosActivacion($usuario, $codigo),
-            'es_internacional' => true,
             'ruc' => str_repeat('A', 51),
             'razon_social' => 'MUY LARGO LTD.',
         ])->assertStatus(422)->assertJsonValidationErrors('ruc');
@@ -145,33 +172,34 @@ class ProveedorInternacionalTest extends TestCase
         $identificacion = 'US'.random_int(1000000, 9999999);
         $this->crearProveedorConUsuario($empresa, ['Ruc' => $identificacion, 'Es_Internacional' => true]);
 
-        [$usuario, $codigo] = $this->usuarioPorActivar($empresa);
+        [$usuario, $codigo] = $this->usuarioPorActivar($empresa, internacional: true);
 
         $this->postJson('/api/auth/activar-cuenta', [
             ...$this->datosActivacion($usuario, $codigo),
-            'es_internacional' => true,
             'ruc' => Str::lower($identificacion),
             'razon_social' => 'DUPLICADO INC.',
         ])->assertStatus(422)->assertJsonValidationErrors('ruc');
     }
 
     // ---------------------------------------------------------------
-    // Ficha del proveedor (sección 1)
+    // Ficha del proveedor (sección 1): siempre vale lo guardado
     // ---------------------------------------------------------------
 
-    public function test_la_ficha_de_un_internacional_acepta_su_identificacion_aunque_la_app_no_mande_la_casilla(): void
+    public function test_la_ficha_de_un_internacional_acepta_su_identificacion(): void
     {
         $empresa = $this->crearEmpresa();
         $identificacion = 'BR'.random_int(100000000000, 999999999999);
         [$usuario, $proveedor] = $this->crearProveedorConUsuario($empresa, ['Ruc' => $identificacion, 'Es_Internacional' => true]);
 
-        // Sin 'es_internacional': una app vieja. Vale lo guardado.
         $this->putJson('/api/mi-ficha/seccion-1', $this->datosFicha($proveedor), $this->cabecerasComo($usuario, $empresa))
             ->assertOk()
             ->assertJsonPath('seccion_1.ruc', $identificacion)
             ->assertJsonPath('seccion_1.es_internacional', true);
 
-        $this->assertTrue((bool) $proveedor->fresh()->Es_Internacional, 'No se vuelve nacional por no mandar la casilla.');
+        // Tampoco puede volverse nacional desde la ficha.
+        $this->putJson('/api/mi-ficha/seccion-1', [...$this->datosFicha($proveedor), 'es_internacional' => false], $this->cabecerasComo($usuario, $empresa))
+            ->assertOk();
+        $this->assertTrue((bool) $proveedor->fresh()->Es_Internacional);
     }
 
     public function test_la_ficha_de_un_nacional_sigue_exigiendo_13_digitos(): void
@@ -188,21 +216,75 @@ class ProveedorInternacionalTest extends TestCase
             ->assertJsonPath('seccion_1.es_internacional', false);
     }
 
-    public function test_desde_la_ficha_se_puede_marcar_como_internacional(): void
+    public function test_un_nacional_no_puede_marcarse_internacional_desde_la_ficha(): void
     {
         $empresa = $this->crearEmpresa();
         [$usuario, $proveedor] = $this->crearProveedorConUsuario($empresa);
-        $identificacion = 'PE'.random_int(100000000, 999999999);
+        $rucOriginal = $proveedor->Ruc;
 
         $this->putJson('/api/mi-ficha/seccion-1', [
             ...$this->datosFicha($proveedor),
             'es_internacional' => true,
-            'ruc' => $identificacion,
-        ], $this->cabecerasComo($usuario, $empresa))->assertOk();
+            'ruc' => 'PE'.random_int(100000000, 999999999),
+        ], $this->cabecerasComo($usuario, $empresa))
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('ruc');
 
         $proveedor->refresh();
-        $this->assertTrue((bool) $proveedor->Es_Internacional);
-        $this->assertSame($identificacion, $proveedor->Ruc);
+        $this->assertFalse((bool) $proveedor->Es_Internacional);
+        $this->assertSame($rucOriginal, $proveedor->Ruc);
+    }
+
+    // ---------------------------------------------------------------
+    // Usuarios externos: el personal interno pone la marca
+    // ---------------------------------------------------------------
+
+    public function test_sistemas_crea_la_cuenta_ya_marcada_como_internacional(): void
+    {
+        $empresa = $this->crearEmpresa();
+        $sistemas = $this->crearUsuarioInterno($empresa, 'Sistemas');
+        $correo = 'intl_alta_'.Str::lower(Str::random(8)).'@test.local';
+
+        $this->postJson('/api/usuarios/externos', [
+            'email' => $correo,
+            'id_empresas' => [$empresa->Id_Empresa],
+            'es_internacional' => true,
+        ], $this->cabecerasComo($sistemas, $empresa))->assertCreated();
+
+        $usuario = Usuario::where('Email', $correo)->firstOrFail();
+        $this->assertTrue((bool) $usuario->Es_Internacional);
+
+        $this->getJson("/api/usuarios/externos/{$usuario->Id_Usuario}", $this->cabecerasComo($sistemas, $empresa))
+            ->assertOk()->assertJsonPath('es_internacional', true);
+    }
+
+    public function test_sistemas_marca_y_desmarca_la_cuenta_y_sus_fichas(): void
+    {
+        $empresa = $this->crearEmpresa();
+        $sistemas = $this->crearUsuarioInterno($empresa, 'Sistemas');
+        [$usuario, $proveedor] = $this->crearProveedorConUsuario($empresa);
+
+        $this->putJson("/api/usuarios/{$usuario->Id_Usuario}/internacional", ['es_internacional' => true], $this->cabecerasComo($sistemas, $empresa))
+            ->assertOk();
+        $this->assertTrue((bool) $usuario->fresh()->Es_Internacional);
+        $this->assertTrue((bool) $proveedor->fresh()->Es_Internacional);
+
+        $this->putJson("/api/usuarios/{$usuario->Id_Usuario}/internacional", ['es_internacional' => false], $this->cabecerasComo($sistemas, $empresa))
+            ->assertOk();
+        $this->assertFalse((bool) $usuario->fresh()->Es_Internacional);
+        $this->assertFalse((bool) $proveedor->fresh()->Es_Internacional);
+    }
+
+    public function test_el_proveedor_no_puede_marcarse_internacional_por_su_cuenta(): void
+    {
+        $empresa = $this->crearEmpresa();
+        [$usuario, $proveedor] = $this->crearProveedorConUsuario($empresa);
+
+        $this->putJson("/api/usuarios/{$usuario->Id_Usuario}/internacional", ['es_internacional' => true], $this->cabecerasComo($usuario, $empresa))
+            ->assertForbidden();
+
+        $this->assertFalse((bool) $usuario->fresh()->Es_Internacional);
+        $this->assertFalse((bool) $proveedor->fresh()->Es_Internacional);
     }
 
     // ---------------------------------------------------------------
@@ -210,7 +292,7 @@ class ProveedorInternacionalTest extends TestCase
     // ---------------------------------------------------------------
 
     /** @return array{0: Usuario, 1: string} */
-    private function usuarioPorActivar($empresa = null): array
+    private function usuarioPorActivar($empresa = null, bool $internacional = false): array
     {
         $empresa ??= $this->crearEmpresa();
 
@@ -222,6 +304,8 @@ class ProveedorInternacionalTest extends TestCase
             'Requiere_Cambio_Password' => true,
             'Activo' => true,
             'Fecha_Creacion' => now(),
+            // Lo marca el personal interno al crear la cuenta (08-dic-2026).
+            'Es_Internacional' => $internacional,
         ]);
 
         UsuarioEmpresa::create([

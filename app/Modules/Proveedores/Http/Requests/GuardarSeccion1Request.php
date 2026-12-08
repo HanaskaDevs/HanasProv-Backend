@@ -27,17 +27,14 @@ class GuardarSeccion1Request extends FormRequest
     }
 
     /**
-     * ¿Proveedor internacional? Lo dice la casilla del formulario; si no
-     * viene (una app vieja que no la conoce), vale lo que ya está guardado,
-     * para no exigirle un RUC de 13 dígitos a quien se registró como
-     * internacional.
+     * ¿Proveedor internacional? Siempre lo GUARDADO (Proveedor.Es_Internacional,
+     * que copia la marca que el personal interno pone en la cuenta del
+     * usuario). Desde el 08-dic-2026 el formulario ya no tiene casilla y un
+     * 'es_internacional' que venga en la petición se ignora: un nacional no
+     * puede declararse extranjero desde su ficha.
      */
     public function esInternacional(): bool
     {
-        if ($this->has('es_internacional')) {
-            return $this->boolean('es_internacional');
-        }
-
         // Edición interna (Compras): el proveedor viene en la ruta.
         $idProveedor = $this->route('proveedor');
         if ($idProveedor !== null) {
@@ -56,9 +53,8 @@ class GuardarSeccion1Request extends FormRequest
     public function rules(): array
     {
         return [
-            // Nacional: 13 dígitos. Internacional (04-dic-2026): letras y
-            // números de 5 a 20 (App\Shared\IdentificacionProveedor).
-            'es_internacional' => ['sometimes', 'boolean'],
+            // Nacional: 13 dígitos. Internacional: letras y números
+            // (App\Shared\IdentificacionProveedor), según esInternacional().
             'ruc' => ['required', 'string', IdentificacionProveedor::regla(fn () => $this->esInternacional())],
             // Tiene que ser un Código real del catálogo de Grupos de
             // impuesto: es el valor que se postea a BC, y cualquier otra

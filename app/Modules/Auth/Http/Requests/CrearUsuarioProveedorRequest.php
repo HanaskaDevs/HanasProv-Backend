@@ -17,6 +17,8 @@ class CrearUsuarioProveedorRequest extends FormRequest
         'email' => ['required', 'email', 'max:150'],
         'id_empresas' => ['required', 'array', 'min:1'],
         'id_empresas.*' => ['integer', 'exists:Empresa,Id_Empresa'],
+        // Proveedor de importaciones (08-dic-2026): lo marca el personal interno.
+        'es_internacional' => ['sometimes', 'boolean'],
     ];
 }
 }

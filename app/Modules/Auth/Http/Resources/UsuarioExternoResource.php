@@ -27,6 +27,7 @@ class UsuarioExternoResource extends JsonResource
             'bloqueado_por_intentos' => (bool) $this->Bloqueado_Por_Intentos,
             'fecha_bloqueo' => $this->Fecha_Bloqueo,
             'requiere_activacion' => (bool) $this->Requiere_Cambio_Password,
+            'es_internacional' => (bool) $this->Es_Internacional,
             'ultimo_acceso' => $this->Ultimo_Acceso,
             'ficha_completada' => $proveedor !== null,
             'proveedor' => $proveedor ? [

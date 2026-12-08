@@ -2,6 +2,7 @@
 
 namespace App\Modules\Auth\Http\Requests;
 
+use App\Modules\Auth\Models\Usuario;
 use App\Shared\IdentificacionProveedor;
 use App\Shared\ReglaPasswordSegura;
 use Illuminate\Foundation\Http\FormRequest;
@@ -13,6 +14,8 @@ class ActivarCuentaRequest extends FormRequest
         return true;
     }
 
+    private ?bool $esInternacional = null;
+
     /**
      * La identificación del proveedor internacional se guarda en mayúsculas
      * y sin espacios (IdentificacionProveedor::normalizar). El RUC nacional
@@ -22,9 +25,27 @@ class ActivarCuentaRequest extends FormRequest
     {
         if (is_string($this->input('ruc'))) {
             $this->merge([
-                'ruc' => IdentificacionProveedor::normalizar($this->input('ruc'), $this->boolean('es_internacional')),
+                'ruc' => IdentificacionProveedor::normalizar($this->input('ruc'), $this->esInternacional()),
             ]);
         }
+    }
+
+    /**
+     * ¿La cuenta que se activa es de un proveedor internacional? Desde el
+     * 08-dic-2026 lo decide el personal interno al crear o editar la cuenta
+     * (Usuario.Es_Internacional), NO el proveedor: cualquier
+     * 'es_internacional' que mande quien llama se ignora, para que un
+     * nacional no pueda declararse extranjero y saltarse el RUC.
+     */
+    public function esInternacional(): bool
+    {
+        if ($this->esInternacional === null) {
+            $email = $this->input('email');
+            $this->esInternacional = is_string($email)
+                && (bool) Usuario::where('Email', $email)->value('Es_Internacional');
+        }
+
+        return $this->esInternacional;
     }
 
     public function rules(): array
@@ -47,11 +68,10 @@ class ActivarCuentaRequest extends FormRequest
             // Proveedor; como eso depende de consultar la base, la exigencia
             // real vive en UsuarioService (mismo criterio que los 3 de
             // arriba). Acá solo se valida el FORMATO de lo que venga.
-            // Nacional: 13 dígitos, como siempre. Internacional (casilla
-            // 'es_internacional', 04-dic-2026): identificación de su país,
-            // letras y números de 5 a 20 (ver App\Shared\IdentificacionProveedor).
-            'es_internacional' => ['nullable', 'boolean'],
-            'ruc' => ['nullable', 'string', IdentificacionProveedor::regla(fn () => $this->boolean('es_internacional'))],
+            // Nacional: 13 dígitos, como siempre. Internacional (cuenta
+            // marcada por el personal interno, ver esInternacional()):
+            // identificación de su país (App\Shared\IdentificacionProveedor).
+            'ruc' => ['nullable', 'string', IdentificacionProveedor::regla(fn () => $this->esInternacional())],
             // La razón social SÍ admite números y signos, porque los nombres
             // legales los usan de verdad ("Comercial 2000 S.A.", "AGRO & MAR
             // CÍA. LTDA."). Lo que no admite es '<' ni '>': sin esta regla

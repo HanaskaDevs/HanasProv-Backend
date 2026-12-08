@@ -280,6 +280,17 @@ class UsuarioController extends Controller
         return response()->json(['message' => 'Correo actualizado correctamente.']);
     }
 
+    /** Marca o desmarca la cuenta de un proveedor como internacional (08-dic-2026). */
+    public function actualizarInternacional(Request $request, Usuario $usuario): JsonResponse
+    {
+        $idEmpresa = (int) $request->attributes->get('id_empresa_activa');
+        $esInternacional = (bool) $request->validate(['es_internacional' => ['required', 'boolean']])['es_internacional'];
+
+        $this->usuarioService->actualizarInternacional($usuario, $esInternacional, $request->user(), $idEmpresa);
+
+        return response()->json(['message' => 'Cuenta actualizada correctamente.']);
+    }
+
     public function actualizarRolEnEmpresa(Request $request, Usuario $usuario, int $empresa): JsonResponse
     {
         $idRol = (int) $request->validate(['id_rol' => ['required', 'integer']])['id_rol'];

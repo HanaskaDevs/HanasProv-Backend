@@ -19,6 +19,7 @@ class UsuarioDetalleResource extends JsonResource
             'nombre_completo' => $this->Nombre_Completo,
             'tipo_usuario' => $this->Tipo_Usuario,
             'activo' => (bool) $this->Activo,
+            'es_internacional' => (bool) $this->Es_Internacional,
             'empresas' => $this->usuarioEmpresas->where('Activo', true)->map(fn ($ue) => [
                 'id_empresa' => $ue->Id_Empresa,
                 'razon_social' => $ue->empresa->Razon_Social,

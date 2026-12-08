@@ -155,6 +155,9 @@ if ((int) $data['id_rol'] === (int) $idRolProveedor) {
                 'Email' => $data['email'],
                 'Nombre_Completo' => $data['email'],
                 'Tipo_Usuario' => 'Proveedor',
+                // Proveedor internacional (08-dic-2026): lo decide quien crea
+                // la cuenta, no el proveedor al activarla.
+                'Es_Internacional' => ! empty($data['es_internacional']),
             ], $creador);
 
             foreach ($data['id_empresas'] as $idEmpresa) {
@@ -1237,6 +1240,9 @@ if ((int) $data['id_rol'] === (int) $idRolProveedor) {
             'requiere_datos_proveedor' => $usuario->Tipo_Usuario === 'Proveedor'
                 && (bool) $usuario->Requiere_Cambio_Password
                 && $usuario->proveedores()->count() === 0,
+            // Para que la pantalla pida el RUC o la identificación de su país.
+            // Lo marcó el personal interno en la cuenta (08-dic-2026).
+            'es_internacional' => (bool) $usuario->Es_Internacional,
         ];
     }
 
@@ -1276,7 +1282,7 @@ if ((int) $data['id_rol'] === (int) $idRolProveedor) {
         if ($creaFichaDeProveedor) {
             $faltantesProveedor = [];
             if (empty($datosPerfil['ruc'])) {
-                $faltantesProveedor['ruc'] = [! empty($datosPerfil['es_internacional']) ? 'El número de identificación es requerido.' : 'El RUC es requerido.'];
+                $faltantesProveedor['ruc'] = [$usuario->Es_Internacional ? 'El número de identificación es requerido.' : 'El RUC es requerido.'];
             }
             if (empty($datosPerfil['razon_social'])) $faltantesProveedor['razon_social'] = ['La razón social es requerida.'];
 
@@ -1318,9 +1324,10 @@ if ((int) $data['id_rol'] === (int) $idRolProveedor) {
                     $datosFicha = [
                         'Ruc' => $datosPerfil['ruc'],
                         'Razon_Social' => $datosPerfil['razon_social'],
-                        // Proveedor de importaciones (04-dic-2026): su
-                        // identificación no es un RUC de 13 dígitos.
-                        'Es_Internacional' => ! empty($datosPerfil['es_internacional']),
+                        // Proveedor de importaciones: su identificación no
+                        // es un RUC de 13 dígitos. Desde el 08-dic-2026 sale
+                        // de la cuenta (lo marca el personal interno).
+                        'Es_Internacional' => (bool) $usuario->Es_Internacional,
                     ];
 
                     if ($proveedor) {
@@ -1698,6 +1705,44 @@ public function actualizarEmail(Usuario $usuario, string $nuevoEmail, Usuario $e
     ])->save();
 }
 
+/**
+ * Marca o desmarca una cuenta de proveedor como INTERNACIONAL (08-dic-2026,
+ * pedido del usuario). Solo el personal interno que gestiona usuarios
+ * externos (Sistemas o Admin, igual que editar el correo); el proveedor ya
+ * no puede hacerlo desde su activación ni desde su ficha.
+ *
+ * Se guarda en la cuenta (vale para la próxima activación y para empresas
+ * que se le agreguen después) y se copia a todos sus proveedores, que es lo
+ * que lee la ficha. Si se desmarca a alguien que ya guardó una
+ * identificación con letras, su ficha le pedirá el RUC de 13 dígitos la
+ * próxima vez que la guarde.
+ */
+public function actualizarInternacional(Usuario $usuario, bool $esInternacional, Usuario $ejecutor, int $idEmpresa): void
+{
+    if ($usuario->Tipo_Usuario !== 'Proveedor') {
+        throw ValidationException::withMessages([
+            'es_internacional' => ['Solo una cuenta de proveedor puede marcarse como internacional.'],
+        ]);
+    }
+
+    if (! $ejecutor->esSistemas($idEmpresa) && ! $ejecutor->esAdmin($idEmpresa)) {
+        throw new AccessDeniedHttpException('No tiene permisos para editar este usuario.');
+    }
+
+    DB::transaction(function () use ($usuario, $esInternacional, $ejecutor) {
+        $usuario->forceFill([
+            'Es_Internacional' => $esInternacional,
+            'Modificado_Por' => $ejecutor->Id_Usuario,
+            'Fecha_Modificacion' => now(),
+        ])->save();
+
+        $idsProveedores = $usuario->proveedores()->pluck('Proveedor.Id_Proveedor');
+        if ($idsProveedores->isNotEmpty()) {
+            Proveedor::whereIn('Id_Proveedor', $idsProveedores)->update(['Es_Internacional' => $esInternacional]);
+        }
+    });
+}
+
 public function actualizarRolEnEmpresa(Usuario $usuario, int $idEmpresa, int $idRol, Usuario $ejecutor): void
 {
     if (! $ejecutor->esSistemas($idEmpresa)) {
@@ -1891,6 +1936,8 @@ public function otorgarAccesoEmpresa(Usuario $usuario, int $idEmpresa, Usuario $
                     'Fecha_Postulacion' => now(),
                     'Activo' => true,
                     'Fecha_Creacion' => now(),
+                    // La marca de la cuenta vale para todas sus empresas.
+                    'Es_Internacional' => (bool) $usuario->Es_Internacional,
                 ]);
             }
 

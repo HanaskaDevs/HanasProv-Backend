@@ -28,6 +28,8 @@ class Usuario extends Authenticatable
         'Telefono', 'Requiere_Cambio_Password', 'Ultimo_Acceso', 'Activo',
         'Creado_Por', 'Fecha_Creacion', 'Modificado_Por', 'Fecha_Modificacion',
         'Tipo_Usuario', 'Bloqueado_Por_Intentos', 'Fecha_Bloqueo',
+        // Proveedor internacional: lo marca el personal interno (08-dic-2026).
+        'Es_Internacional',
     ];
 
     protected $hidden = ['Password_Hash'];
@@ -36,6 +38,7 @@ class Usuario extends Authenticatable
         'Activo' => 'boolean',
         'Requiere_Cambio_Password' => 'boolean',
         'Bloqueado_Por_Intentos' => 'boolean',
+        'Es_Internacional' => 'boolean',
         'Fecha_Bloqueo' => 'datetime',
         'Ultimo_Acceso' => 'datetime',
         'Fecha_Creacion' => 'datetime',
