@@ -104,6 +104,7 @@ class HistorialHorarioProveedorService
     private const CAMPOS_MOVIMIENTO = [
         'Hora_Arribo', 'Min_Atraso', 'Llego', 'Puntualidad', 'Estado', 'Aprobacion',
         'Hora_Recepcion', 'Hora_Recibido', 'Min_Espera', 'Min_Descarga', 'Tiempo_Recepcion',
+        'Tiempo_En_Bodega',
     ];
 
     /**
@@ -398,6 +399,11 @@ class HistorialHorarioProveedorService
             // Lo mismo que Min_Descarga pero exacto, hh:mm:ss (04-dic-2026):
             // en minutos truncados una recepción de 40 segundos salía 0.
             'Tiempo_Recepcion' => $this->duracion($recepcion, $recibido),
+            // Desde la llegada (marca del Guardia) hasta el cierre de la orden en
+            // bodega (08-dic-2026). Es el tiempo real que el proveedor pasa en
+            // bodega: la recepción empieza con el primer producto registrado, y
+            // muchas veces eso se hace al final, con todo ya descargado.
+            'Tiempo_En_Bodega' => $this->duracion($arribo, $recibido),
             'Fuera_Planificacion' => $horario->esFueraDePlanificacion() ? 1 : 0,
         ];
     }

@@ -168,6 +168,7 @@ class HistorialHorarioProveedorTest extends TestCase
         $this->assertSame(18, (int) $fila->Min_Espera);   // 04:52:10 -> 05:10:30
         $this->assertSame(38, (int) $fila->Min_Descarga); // 05:10:30 -> 05:48:59
         $this->assertSame('00:38:29', substr((string) $fila->Tiempo_Recepcion, 0, 8)); // exacto (04-dic-2026)
+        $this->assertSame('00:56:49', substr((string) $fila->Tiempo_En_Bodega, 0, 8)); // llegada -> cierre (08-dic-2026)
         $this->assertSame('Diario', $fila->Origen);
     }
 

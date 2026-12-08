@@ -228,7 +228,13 @@ class HistorialEntregasService
             // operario cuenta primero y registra todo al final (estudio
             // 2026-12-04-estudio-wms-tiempos). Null si falta una de las dos
             // horas o si el cierre quedó antes (marca manual).
-            'segundos_recepcion' => $this->segundosRecepcion($estado),
+            'segundos_recepcion' => $this->segundosEntre($estado->Hora_Recepcion_Real, $estado->Hora_Entregado_Real),
+            // Tiempo en bodega (08-dic-2026): de la llegada (marca del
+            // Guardia) al cierre de la orden. Es el tiempo real que el
+            // proveedor pasa en bodega; el de recepción solo cuenta desde el
+            // primer producto registrado, que muchas veces se registra al
+            // final (estudios del 04 y 08-dic).
+            'segundos_en_bodega' => $this->segundosEntre($arribo, $estado->Hora_Entregado_Real),
             'nro_documento_bc' => $estado->Nro_Documento_Bc,
             'estado_final' => $this->estadoFinal($estado),
             'aprobacion' => null,
@@ -326,6 +332,7 @@ class HistorialEntregasService
             'hora_entregado' => null,
             'minutos_espera' => null,
             'segundos_recepcion' => null,
+            'segundos_en_bodega' => null,
             'nro_documento_bc' => null,
             'estado_final' => $llegoAtrasado ? self::RECHAZADO_ATRASADO : self::RECHAZADO_NO_LLEGO,
             // Pendiente / Rechazada: en qué quedó la solicitud de arribo tardío.
@@ -338,12 +345,12 @@ class HistorialEntregasService
         ];
     }
 
-    /** Segundos entre la recepción (primer registro) y el recibido (cierre); null si no se puede saber. */
-    protected function segundosRecepcion(HorarioEntregaEstadoDiario $estado): ?int
+    /**
+     * Segundos entre dos horas de la entrega (recepción o llegada, y el
+     * cierre); null si falta una o si el cierre quedó antes (marca manual).
+     */
+    protected function segundosEntre(?CarbonInterface $inicio, ?CarbonInterface $fin): ?int
     {
-        $inicio = $estado->Hora_Recepcion_Real;
-        $fin = $estado->Hora_Entregado_Real;
-
         if (! $inicio || ! $fin) {
             return null;
         }
@@ -434,6 +441,10 @@ class HistorialEntregasService
                     'recepcion_promedio' => ($recepciones = $delProveedor->pluck('segundos_recepcion')->filter(fn ($s) => $s !== null))->isEmpty()
                         ? null
                         : (int) round($recepciones->avg() / 60),
+                    // Promedio del tiempo en bodega, en minutos (08-dic-2026).
+                    'en_bodega_promedio' => ($enBodega = $delProveedor->pluck('segundos_en_bodega')->filter(fn ($s) => $s !== null))->isEmpty()
+                        ? null
+                        : (int) round($enBodega->avg() / 60),
                 ];
             })
             ->sortByDesc(fn (array $p) => $p['atraso_promedio'] ?? -9999)

@@ -246,11 +246,14 @@ class HistorialProveedoresTest extends TestCase
         $this->assertSame('05:45', $entrega['hora_recepcion']);
         $this->assertSame(41, $entrega['minutos_espera']);
         $this->assertSame(40, $entrega['segundos_recepcion']);
+        // Tiempo en bodega: de la llegada (05:04) al cierre (05:45:40).
+        $this->assertSame(2500, $entrega['segundos_en_bodega']);
         $this->assertSame('07:00', $entrega['hora_salida']);
 
         $resumen = collect($datos['por_proveedor'])->firstWhere('id_proveedor', $proveedor->Id_Proveedor);
         $this->assertSame(41, $resumen['espera_promedio']);
         $this->assertSame(1, $resumen['recepcion_promedio']); // 40 s redondea a 1 min
+        $this->assertSame(42, $resumen['en_bodega_promedio']); // 41 min 40 s
     }
 
     /**
