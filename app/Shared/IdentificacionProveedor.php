@@ -80,7 +80,8 @@ class IdentificacionProveedor
     public static function mensaje(bool $internacional): string
     {
         return $internacional
-            ? 'El número de identificación debe tener entre '.self::LARGO_MINIMO_INTERNACIONAL.' y '.self::LARGO_MAXIMO_INTERNACIONAL.' caracteres, solo letras, números y guiones.'
+            // Sin el tope máximo a la vista (decisión del usuario, 08-dic-2026).
+            ? 'El número de identificación debe tener al menos '.self::LARGO_MINIMO_INTERNACIONAL.' caracteres, solo letras, números y guiones.'
             : 'El RUC debe tener exactamente 13 dígitos, solo números.';
     }
 
