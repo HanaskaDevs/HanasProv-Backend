@@ -22,7 +22,8 @@ use Tests\TestCase;
  * dígitos como siempre.
  *
  * Requiere la migración 2026_12_04_090000_proveedor_internacional
- * (Proveedor.Es_Internacional y Ruc VARCHAR(20)).
+ * (Proveedor.Es_Internacional) y la 2026_12_08_100000_identificacion_internacional_50
+ * (Ruc VARCHAR(50)).
  */
 class ProveedorInternacionalTest extends TestCase
 {
@@ -48,11 +49,11 @@ class ProveedorInternacionalTest extends TestCase
 
     public function test_la_regla_internacional_acepta_letras_y_otros_largos(): void
     {
-        foreach (['12345', 'AB123', '91310000MA1FL8XQ3P', '12-3456789', 'B12345678', str_repeat('9', 20), '1790012345001'] as $valido) {
+        foreach (['12345', 'AB123', '91310000MA1FL8XQ3P', '12-3456789', 'B12345678', str_repeat('9', 20), str_repeat('9', 50), '1790012345001'] as $valido) {
             $this->assertTrue(IdentificacionProveedor::esValida($valido, true), $valido);
         }
 
-        foreach (['1234', str_repeat('9', 21), '-ABC12', 'ABC12-', 'AB 123', "AB'123", 'ÑANDU123', ''] as $invalido) {
+        foreach (['1234', str_repeat('9', 51), '-ABC12', 'ABC12-', 'AB 123', "AB'123", 'ÑANDU123', ''] as $invalido) {
             $this->assertFalse(IdentificacionProveedor::esValida($invalido, true), $invalido);
         }
 
@@ -102,6 +103,23 @@ class ProveedorInternacionalTest extends TestCase
         $this->assertTrue((bool) $proveedor->Es_Internacional);
     }
 
+    /** 08-dic-2026: el tope subió de 20 a 50; esto falla si la columna sigue en VARCHAR(20). */
+    public function test_una_identificacion_internacional_de_50_caracteres_se_guarda_completa(): void
+    {
+        [$usuario, $codigo] = $this->usuarioPorActivar();
+        $identificacion = 'INT-'.Str::upper(Str::random(46));
+
+        $this->postJson('/api/auth/activar-cuenta', [
+            ...$this->datosActivacion($usuario, $codigo),
+            'es_internacional' => true,
+            'ruc' => $identificacion,
+            'razon_social' => 'IDENTIFICACION LARGA LTD.',
+        ])->assertOk();
+
+        $this->assertSame(50, strlen($identificacion));
+        $this->assertSame($identificacion, $usuario->fresh()->proveedores()->first()?->Ruc);
+    }
+
     public function test_un_internacional_con_identificacion_mal_formada_se_rechaza(): void
     {
         [$usuario, $codigo] = $this->usuarioPorActivar();
@@ -116,7 +134,7 @@ class ProveedorInternacionalTest extends TestCase
         $this->postJson('/api/auth/activar-cuenta', [
             ...$this->datosActivacion($usuario, $codigo),
             'es_internacional' => true,
-            'ruc' => str_repeat('A', 21),
+            'ruc' => str_repeat('A', 51),
             'razon_social' => 'MUY LARGO LTD.',
         ])->assertStatus(422)->assertJsonValidationErrors('ruc');
     }

@@ -22,7 +22,8 @@ use Illuminate\Support\Facades\DB;
  * Historial_Horario_Proveedor.Ruc se amplía igual: copia el RUC del
  * proveedor en cada cita. OJO: la copia de esa tabla en la .102
  * (copia-historial-a-102) también es VARCHAR(13); hay que ampliarla con
- * copia-historial-a-102/05-102-ruc-20.sql o el MERGE nocturno fallará el
+ * copia-historial-a-102/05-102-ruc-50.sql (08-dic: VARCHAR(50), ver la
+ * migración 2026_12_08_100000_identificacion_internacional_50) o el MERGE nocturno fallará el
  * día que un proveedor con identificación de más de 13 caracteres tenga
  * una cita.
  */

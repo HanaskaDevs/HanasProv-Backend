@@ -14,7 +14,8 @@ use Closure;
  * INTERNACIONAL (04-dic-2026, pedido del usuario): los proveedores de
  * importaciones no tienen RUC ecuatoriano. Su identificación puede llevar
  * letras y tener otro largo (Brasil CNPJ 14, China USCC 18, EE. UU. EIN 9,
- * Perú RUC 11...). Se acepta de 5 a 20 caracteres, letras y números, con
+ * Perú RUC 11...). Se acepta de 5 a 50 caracteres (eran 20 hasta el
+ * 08-dic-2026, el usuario pidió subirlo), letras y números, con
  * guiones intermedios opcionales. Se guarda en MAYÚSCULAS y sin espacios,
  * para que "ab-123" y "AB-123" no queden como dos proveedores distintos
  * (el índice único UQ_Proveedor_Empresa_Ruc compara con la collation CI,
@@ -32,8 +33,11 @@ class IdentificacionProveedor
 
     public const LARGO_MINIMO_INTERNACIONAL = 5;
 
-    /** Tamaño de la columna Proveedor.Ruc (VARCHAR(20)) desde el 04-dic-2026. */
-    public const LARGO_MAXIMO_INTERNACIONAL = 20;
+    /**
+     * Tamaño de la columna Proveedor.Ruc: VARCHAR(50) desde el 08-dic-2026
+     * (migración 2026_12_08_100000_identificacion_internacional_50; antes 20).
+     */
+    public const LARGO_MAXIMO_INTERNACIONAL = 50;
 
     private const PATRON_NACIONAL = '/^\d{13}$/';
 
