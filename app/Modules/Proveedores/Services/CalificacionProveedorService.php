@@ -227,7 +227,8 @@ class CalificacionProveedorService
                 'id_tipo_documento' => $tipo->Id_Tipo_Documento,
                 'categoria' => $tipo->Categoria,
                 'nombre_documento' => $tipo->Nombre_Documento,
-                'obligatorio' => (bool) $tipo->Obligatorio,
+                // Internacional: todo opcional (DocumentoProveedorService::exigeDocumentosObligatorios).
+                'obligatorio' => DocumentoProveedorService::exigeDocumentosObligatorios($proveedor) && (bool) $tipo->Obligatorio,
                 // LUAE (26-oct-2026): las cargadas antes de que se pidiera
                 // la fecha no la tienen, y quien califica la escribe acá
                 // (ver asignarFechaCaducidadDocumentoProveedor).

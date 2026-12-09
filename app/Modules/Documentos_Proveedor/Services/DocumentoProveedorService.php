@@ -34,6 +34,23 @@ class DocumentoProveedorService
      */
     public const CODIGO_CERTIFICADO_BANCARIO = 'CBANCARIO';
 
+    /**
+     * ¿A este proveedor se le EXIGEN los documentos obligatorios y la cuenta
+     * bancaria? No al proveedor INTERNACIONAL (09-dic-2026, decisión del
+     * usuario: "todo opcional únicamente para extranjeros"): IESS, Bomberos,
+     * RUC, certificado bancario y una cuenta en un banco del país son
+     * requisitos de Ecuador que un extranjero no tiene. Igual puede subir
+     * lo que quiera; nada lo frena para registrar su documentación. La cuenta
+     * se la registra Compras/Contabilidad directo en BC.
+     *
+     * La marca es Proveedor.Es_Internacional, que pone el personal interno en
+     * Usuarios externos: el proveedor no puede ponérsela solo.
+     */
+    public static function exigeDocumentosObligatorios(Proveedor $proveedor): bool
+    {
+        return ! $proveedor->Es_Internacional;
+    }
+
     use MueveArchivoAHistorico, VerificaArchivoFisico;
 
     protected const DISCO = 'repositorio_proveedores';
@@ -44,6 +61,7 @@ class DocumentoProveedorService
     $proveedor = $this->miProveedor($usuario, $idEmpresaActiva);
     $esQuito = strcasecmp((string) $proveedor->Ciudad, 'Quito') === 0;
     $idsExcluidosPorClase = $this->idsTiposDocumentoExcluidosPorClase($proveedor);
+    $exigeObligatorios = self::exigeDocumentosObligatorios($proveedor);
 
     $tipos = TipoDocumento::where('Activo', 1)
         // Los documentos "solo Quito" (ej. LUAE) ni siquiera se listan
@@ -83,12 +101,13 @@ class DocumentoProveedorService
         // "registrado" sea true. Se apaga con "Registrar documentación
         // actualizada" (ver confirmarCorreccionesDocumentos).
         'correcciones_pendientes' => (bool) $proveedor->Correcciones_Pendientes,
-        'documentos' => $tipos->map(function (TipoDocumento $tipo) {
+        'documentos' => $tipos->map(function (TipoDocumento $tipo) use ($exigeObligatorios) {
             return [
                 'id_tipo_documento' => $tipo->Id_Tipo_Documento,
                 'categoria' => $tipo->Categoria,
                 'nombre_documento' => $tipo->Nombre_Documento,
-                'obligatorio' => (bool) $tipo->Obligatorio,
+                // Internacional: todo opcional (ver exigeDocumentosObligatorios).
+                'obligatorio' => $exigeObligatorios && (bool) $tipo->Obligatorio,
                 'permite_multiples' => (bool) $tipo->Permite_Multiples,
                 'requiere_fecha_caducidad' => (bool) $tipo->Requiere_Fecha_Caducidad,
                 // true = hay una plantilla .docx en blanco descargable
@@ -102,7 +121,10 @@ class DocumentoProveedorService
                 // Ficha de Bancos de Business Central (del PDF no se
                 // puede extraer). Se marca por Codigo_Archivo y no por
                 // Id_Tipo_Documento para no clavar un id en el front.
-                'requiere_datos_bancarios' => $tipo->Codigo_Archivo === self::CODIGO_CERTIFICADO_BANCARIO,
+                // Al internacional no se le pide la cuenta: su banco no está en
+                // el catálogo del país y la registra Compras en BC. Con esto
+                // la pantalla no muestra el panel ni lo frena al registrar.
+                'requiere_datos_bancarios' => $exigeObligatorios && $tipo->Codigo_Archivo === self::CODIGO_CERTIFICADO_BANCARIO,
                 // Plan de contingencia contra el fenómeno del Niño: se sube
                 // en cualquier momento y no se califica (ver
                 // TipoDocumento::esInformativo). El código va para que el
@@ -359,7 +381,8 @@ class DocumentoProveedorService
         // solo reemplazar -> esta regla vivía solo en el frontend (el
         // botón "Borrar" se ocultaba), pero nada impedía pegarle
         // directo a este endpoint. Se refuerza acá también.
-        if ($documento->tipoDocumento->Obligatorio) {
+        // Al internacional nada le es obligatorio, así que puede borrarlo.
+        if ($documento->tipoDocumento->Obligatorio && self::exigeDocumentosObligatorios($proveedor)) {
             throw ValidationException::withMessages([
                 'archivo' => ['Este documento es obligatorio, no se puede eliminar. Puede reemplazarlo por otro.'],
             ]);
@@ -505,6 +528,9 @@ class DocumentoProveedorService
                 }
             })
             ->when($idsExcluidosPorClase->isNotEmpty(), fn ($query) => $query->whereNotIn('Id_Tipo_Documento', $idsExcluidosPorClase))
+            // Internacional: ningún obligatorio -> ni faltantes ni cuenta
+            // bancaria (ver exigeDocumentosObligatorios).
+            ->when(! self::exigeDocumentosObligatorios($proveedor), fn ($query) => $query->whereRaw('1 = 0'))
             ->withCount(['documentosProveedor' => function ($query) use ($proveedor) {
                 $query->where('Id_Proveedor', $proveedor->Id_Proveedor)->where('Activo', 1);
             }])
@@ -643,6 +669,13 @@ class DocumentoProveedorService
      */
     public function tiposObligatoriosAplicables(Proveedor $proveedor)
     {
+        // Internacional: ninguno (ver exigeDocumentosObligatorios). De acá
+        // salen la calificación global, los pendientes de documentación,
+        // el recordatorio semanal y Hana, así que todos quedan de acuerdo.
+        if (! self::exigeDocumentosObligatorios($proveedor)) {
+            return new \Illuminate\Database\Eloquent\Collection();
+        }
+
         $esQuito = strcasecmp((string) $proveedor->Ciudad, 'Quito') === 0;
         $idsExcluidosPorClase = $this->idsTiposDocumentoExcluidosPorClase($proveedor);
 
