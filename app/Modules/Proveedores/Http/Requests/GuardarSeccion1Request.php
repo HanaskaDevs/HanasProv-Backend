@@ -2,7 +2,7 @@
 
 namespace App\Modules\Proveedores\Http\Requests;
 
-use App\Modules\Proveedores\Models\Proveedor;
+use App\Modules\Proveedores\Http\Requests\Concerns\ResuelveProveedorInternacional;
 use App\Shared\IdentificacionProveedor;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -13,6 +13,11 @@ use Illuminate\Validation\Rule;
  */
 class GuardarSeccion1Request extends FormRequest
 {
+    use ResuelveProveedorInternacional;
+
+    /** Ciudad del proveedor internacional: igual que CIUDAD_EXTERIOR del frontend. */
+    public const CIUDAD_EXTERIOR = 'Exterior';
+
     public function authorize(): bool
     {
         return true;
@@ -24,30 +29,6 @@ class GuardarSeccion1Request extends FormRequest
         if (is_string($this->input('ruc'))) {
             $this->merge(['ruc' => IdentificacionProveedor::normalizar($this->input('ruc'), $this->esInternacional())]);
         }
-    }
-
-    /**
-     * ¿Proveedor internacional? Siempre lo GUARDADO (Proveedor.Es_Internacional,
-     * que copia la marca que el personal interno pone en la cuenta del
-     * usuario). Desde el 08-dic-2026 el formulario ya no tiene casilla y un
-     * 'es_internacional' que venga en la petición se ignora: un nacional no
-     * puede declararse extranjero desde su ficha.
-     */
-    public function esInternacional(): bool
-    {
-        // Edición interna (Compras): el proveedor viene en la ruta.
-        $idProveedor = $this->route('proveedor');
-        if ($idProveedor !== null) {
-            return (bool) Proveedor::whereKey((int) $idProveedor)->value('Es_Internacional');
-        }
-
-        // Mi Ficha: el del usuario en la empresa activa.
-        $usuario = $this->user();
-        $idEmpresa = (int) $this->attributes->get('id_empresa_activa');
-
-        return $usuario !== null && $usuario->Tipo_Usuario === 'Proveedor' && (bool) $usuario->proveedores()
-            ->where('Proveedor.Id_Empresa', $idEmpresa)
-            ->value('Proveedor.Es_Internacional');
     }
 
     public function rules(): array
@@ -72,22 +53,33 @@ class GuardarSeccion1Request extends FormRequest
             'email' => ['required', 'email', 'max:150'],
             'telefono' => ['required', 'string', 'max:20'],
             'direccion' => ['required', 'string', 'max:300'],
-            'ciudad' => ['required', 'string', 'max:50'],
+            // "Exterior" es solo para el proveedor internacional (09-dic-2026):
+            // la ciudad es obligatoria y la lista solo tenía ciudades del país.
+            'ciudad' => [
+                'required',
+                'string',
+                'max:50',
+                function (string $atributo, mixed $valor, \Closure $falla): void {
+                    if (is_string($valor) && strcasecmp(trim($valor), self::CIUDAD_EXTERIOR) === 0 && ! $this->esInternacional()) {
+                        $falla('"Exterior" es solo para proveedores internacionales. Elige la ciudad de la lista.');
+                    }
+                },
+            ],
             'pagina_web' => ['nullable', 'string', 'max:300'],
             'latitud' => ['required', 'numeric', 'between:-90,90'],
             'longitud' => ['required', 'numeric', 'between:-180,180'],
 
             'representante_legal' => ['required', 'string', 'max:100'],
             'correo_representante' => ['required', 'email', 'max:200'],
-            'telefono_representante' => ['required', 'string', 'max:10'],
+            'telefono_representante' => ['required', 'string', 'max:'.$this->maximoTelefono()],
 
             'contacto_venta' => ['required', 'string', 'max:100'],
             'correo_venta' => ['required', 'email', 'max:200'],
-            'telefono_contacto_venta' => ['required', 'string', 'max:10'],
+            'telefono_contacto_venta' => ['required', 'string', 'max:'.$this->maximoTelefono()],
 
             'contacto_calidad' => ['required', 'string', 'max:100'],
             'correo_calidad' => ['required', 'email', 'max:200'],
-            'telefono_contacto_calidad' => ['required', 'string', 'max:10'],
+            'telefono_contacto_calidad' => ['required', 'string', 'max:'.$this->maximoTelefono()],
 
             'contacto_contabilidad' => ['required', 'string', 'max:100'],
             'correo_contabilidad' => ['required', 'email', 'max:200'],
