@@ -7,6 +7,7 @@ use App\Shared\VerificaArchivoFisico;
 use App\Modules\Documentos_Proveedor\Models\DocumentoProveedor;
 use App\Modules\Documentos_Proveedor\Models\TipoDocumento;
 use App\Modules\Documentos_Proveedor\Models\TipoDocumentoClaseExcluida;
+use App\Modules\Documentos_Proveedor\Notifications\DocumentoRechazadoNotification;
 use App\Modules\Documentos_Proveedor\Services\DocumentoProveedorService;
 use App\Modules\Ficha_Productos\Models\DocumentoProducto;
 use App\Modules\Ficha_Productos\Models\Producto;
@@ -18,6 +19,7 @@ use App\Modules\Proveedores\Models\ProveedorCuentaBancaria;
 use App\Modules\Proveedores\Notifications\ProveedorAprobadoNotification;
 use App\Modules\Proveedores\Notifications\ProveedorRechazadoNotification;
 use Illuminate\Notifications\AnonymousNotifiable;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
@@ -337,6 +339,11 @@ class CalificacionProveedorService
             ]);
         }
 
+        // Para no repetir el aviso si Calidad vuelve a guardar el mismo
+        // rechazo sin cambiar nada (ver avisarDocumentoRechazado).
+        $yaEstabaRechazadoIgual = $documento->Estado_Calificacion === 'Rechazado'
+            && trim((string) $documento->Comentario_Calificacion) === trim((string) $observacion);
+
         $documento->forceFill([
             'Estado_Calificacion' => $aprobado ? 'Aprobado' : 'Rechazado',
             'Comentario_Calificacion' => $observacion,
@@ -350,6 +357,10 @@ class CalificacionProveedorService
         // él -> ver DocumentoProveedorService::puedeEditarDocumento().
         if (! $aprobado) {
             $documento->proveedor->forceFill(['Correcciones_Pendientes' => true])->save();
+
+            if (! $yaEstabaRechazadoIgual) {
+                $this->avisarDocumentoRechazado($documento);
+            }
         } else {
             $this->activarSiCorrespondeAprobado($documento->proveedor);
         }
@@ -1016,6 +1027,44 @@ class CalificacionProveedorService
         );
 
         $this->notificarProveedorRechazado($proveedor, $camposRechazados, $documentosRechazados, $productosRechazados);
+    }
+
+    /**
+     * Avisa al proveedor, en el momento, que Calidad le rechazó un
+     * documento y por qué (14-dic-2026). Antes el único aviso de rechazo
+     * salía al registrar la calificación de productos, que casi nunca se
+     * registra: ningún proveedor se enteraba de que tenía algo que
+     * corregir. El correo final de "postulación rechazada" sigue igual.
+     *
+     * Un fallo al encolar el correo no debe deshacer la calificación ya
+     * guardada: se registra en el log y se sigue.
+     */
+    protected function avisarDocumentoRechazado(DocumentoProveedor $documento): void
+    {
+        $proveedor = $documento->proveedor;
+
+        if (! $proveedor?->Email) {
+            return;
+        }
+
+        try {
+            $empresa = $proveedor->empresa;
+
+            (new AnonymousNotifiable())
+                ->route('mail', $proveedor->Email)
+                ->notify(new DocumentoRechazadoNotification(
+                    $proveedor->Email,
+                    $documento->tipoDocumento->Nombre_Documento ?? 'Documento',
+                    $documento->Comentario_Calificacion,
+                    $proveedor->nombreVisible(),
+                    $empresa?->Nombre_Comercial ?? $empresa?->Razon_Social ?? 'Hanaska',
+                ));
+        } catch (\Throwable $e) {
+            Log::warning('No se pudo encolar el aviso de documento rechazado', [
+                'id_documento_proveedor' => $documento->Id_Documento_Proveedor,
+                'error' => $e->getMessage(),
+            ]);
+        }
     }
 
     protected function notificarProveedorAprobado(Proveedor $proveedor): void

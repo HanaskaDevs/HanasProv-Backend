@@ -9,7 +9,10 @@ use App\Modules\Ficha_Productos\Models\Producto;
 use App\Modules\Ficha_Productos\Models\UnidadPresentacion;
 use App\Modules\Proveedores\Models\EstadoProveedor;
 use App\Modules\Proveedores\Models\Proveedor;
+use App\Modules\Documentos_Proveedor\Notifications\DocumentoRechazadoNotification;
 use App\Modules\Proveedores\Notifications\ProveedorAprobadoNotification;
+use App\Modules\Proveedores\Notifications\ProveedorRechazadoNotification;
+use Illuminate\Notifications\AnonymousNotifiable;
 use App\Modules\Proveedores\Services\CalificacionProveedorService;
 use Illuminate\Support\Facades\Notification;
 use Tests\TestCase;
@@ -135,7 +138,11 @@ class AprobacionAutomaticaTest extends TestCase
         $this->assertSame(EstadoProveedor::ASPIRANTE, (int) $final->Id_Estado_Proveedor);
         // Rechazar algo tiene que abrirle la corrección al proveedor.
         $this->assertTrue((bool) $final->Correcciones_Pendientes);
-        Notification::assertNothingSent();
+        // Desde el 14-dic-2026 el rechazo de un documento le avisa al
+        // proveedor en el momento; el de "postulación rechazada" no sale.
+        Notification::assertSentOnDemandTimes(DocumentoRechazadoNotification::class, 1);
+        Notification::assertNotSentTo(new AnonymousNotifiable(), ProveedorRechazadoNotification::class);
+        Notification::assertNotSentTo(new AnonymousNotifiable(), ProveedorAprobadoNotification::class);
     }
 
     /**
