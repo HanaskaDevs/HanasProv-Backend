@@ -310,7 +310,16 @@ class CalificacionProveedorService
             ]);
         }
 
-        if ($documento->proveedor->Fecha_Registro_Calificacion_Documentos !== null) {
+        /*
+         * La calificación registrada bloquea VOLVER a calificar lo ya
+         * decidido, no calificar por primera vez (15-dic-2026). Un documento
+         * que el proveedor subió después de que se registró la calificación
+         * (una renovación, uno que le faltaba) llega sin calificar: con el
+         * bloqueo de antes nadie lo podía revisar nunca -había 9 así en
+         * producción, de 3 proveedores, el más viejo del 25-oct-.
+         */
+        if ($documento->proveedor->Fecha_Registro_Calificacion_Documentos !== null
+            && $documento->Estado_Calificacion !== null) {
             throw ValidationException::withMessages([
                 'documento' => ['Ya registraste la calificación de documentos. Solo se puede volver a calificar cuando el proveedor corrija algo rechazado.'],
             ]);

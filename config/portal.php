@@ -375,4 +375,44 @@ return [
         ],
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Centro de aprobación (15-dic-2026)
+    |--------------------------------------------------------------------------
+    |
+    | La bandeja única de quien califica: fichas, documentos y productos de
+    | todos los proveedores en una sola cola, ordenada por antigüedad y por
+    | cuánto le falta a cada proveedor para quedar aprobado.
+    |
+    | max_por_lote: cuántos documentos o productos se aprueban de una vez.
+    |   Cada aprobación corre las mismas reglas que la pantalla de siempre
+    |   (y puede terminar aprobando al proveedor, con su correo), así que un
+    |   lote enorme dejaría la petición esperando.
+    |
+    | LECTURA ASISTIDA (apagada por defecto). Hana lee el PDF y le dice a
+    | quien revisa qué documento es, a nombre de quién está, qué fechas trae
+    | y si ve algo raro. NUNCA decide: aprobar o rechazar lo hace la persona.
+    | Encenderla significa dos cosas que tiene que decidir la empresa:
+    |   1. El PDF del proveedor se envía al mismo servicio de IA que ya usa
+    |      Hana (ANTHROPIC_API_KEY).
+    |   2. Cada lectura cuesta (centavos por documento). Tiene SU PROPIO tope
+    |      mensual, aparte del de Hana, para que leer documentos nunca deje
+    |      al chat sin presupuesto ni al revés.
+    | Cada documento se lee una sola vez: el resultado se guarda dias_cache
+    | días y lo ven todos los que revisan.
+    */
+    'centro_aprobacion' => [
+        'max_por_lote' => (int) env('PORTAL_CENTRO_APROBACION_MAX_LOTE', 100),
+        'lectura' => [
+            'habilitada' => (bool) env('PORTAL_LECTURA_ASISTIDA_HABILITADA', false),
+            'limite_mensual_usd' => (float) env('PORTAL_LECTURA_ASISTIDA_LIMITE_MENSUAL_USD', 10),
+            // low alcanza para leer y comparar datos; más esfuerzo = más costo.
+            'esfuerzo' => env('PORTAL_LECTURA_ASISTIDA_ESFUERZO', 'low'),
+            'max_tokens' => (int) env('PORTAL_LECTURA_ASISTIDA_MAX_TOKENS', 4000),
+            'max_mb' => (int) env('PORTAL_LECTURA_ASISTIDA_MAX_MB', 8),
+            'segundos_espera' => (int) env('PORTAL_LECTURA_ASISTIDA_SEGUNDOS', 50),
+            'dias_cache' => (int) env('PORTAL_LECTURA_ASISTIDA_DIAS_CACHE', 90),
+        ],
+    ],
+
 ];

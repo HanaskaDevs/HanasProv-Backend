@@ -30,6 +30,14 @@ use Illuminate\Support\Facades\Log;
 class AsistentePresupuestoService
 {
     /**
+     * Consumo de la lectura asistida de documentos (centro de aprobación).
+     * Se registra en la misma tabla pero tiene SU PROPIO tope mensual
+     * (config portal.centro_aprobacion.lectura): leer documentos no puede
+     * dejar al chat sin presupuesto, ni el chat a la lectura.
+     */
+    public const ORIGEN_LECTURA = 'Lectura';
+
+    /**
      * ¿Se puede llamar a la API ahora mismo? Devuelve null si sí, o el
      * motivo del corte si no (para poder registrarlo en el log).
      */
@@ -160,6 +168,16 @@ class AsistentePresupuestoService
         // Formato ISO explícito: la columna es datetime y el driver sqlsrv
         // es ambiguo con DATEFORMAT dmy (ver App\Models\BaseModel).
         return (float) AsistenteConsumo::where('Fecha_Creacion', '>=', $desde->format('Y-m-d\TH:i:s'))
+            // Las lecturas de documentos van contra su propio tope.
+            ->where(fn ($q) => $q->whereNull('Origen')->orWhere('Origen', '<>', self::ORIGEN_LECTURA))
+            ->sum('Costo_Usd');
+    }
+
+    /** Lo gastado este mes en lecturas asistidas de documentos. */
+    public function gastoDeLecturasDelMes(): float
+    {
+        return (float) AsistenteConsumo::where('Fecha_Creacion', '>=', $this->inicioDeMes()->format('Y-m-d\TH:i:s'))
+            ->where('Origen', self::ORIGEN_LECTURA)
             ->sum('Costo_Usd');
     }
 

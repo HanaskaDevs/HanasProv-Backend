@@ -17,3 +17,4 @@ require base_path('app/Modules/Catalogo_Productos/routes.php');
 require base_path('app/Modules/Horarios_Entrega/routes.php');
 require base_path('app/Modules/Legal/routes.php');
 require base_path('app/Modules/Facturas/routes.php');
+require base_path('app/Modules/Centro_Aprobacion/routes.php');
