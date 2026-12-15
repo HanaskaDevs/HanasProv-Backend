@@ -66,6 +66,56 @@ class BusinessCentralClient
         return $respuesta->json('value') ?? [];
     }
 
+    /**
+     * Lectura con opciones de OData ($filter, $select, $orderby) que trae
+     * TODAS las páginas: BC corta las respuestas largas y manda el resto en
+     * @odata.nextLink. La usa el módulo de Facturas (15-dic-2026).
+     *
+     * $entorno permite leer de un entorno distinto al de la escritura
+     * (config bc.environment): las facturas reales están en Production
+     * aunque el posteo de proveedores se esté probando en un sandbox.
+     *
+     * $maxFilas es un freno: una consulta mal filtrada sobre los movimientos
+     * de proveedor son decenas de miles de filas y BC tarda minutos. Si se
+     * supera, falla en vez de colgar la pantalla del proveedor.
+     *
+     * @param  array<string, string>  $opciones
+     * @return array<int, array<string, mixed>>
+     */
+    public function leerTodo(string $company, string $servicio, array $opciones, ?string $entorno = null, int $maxFilas = 5000): array
+    {
+        $url = $this->url($company, $servicio, $entorno);
+        $filas = [];
+        $query = $opciones;
+
+        // Tope de páginas además del de filas: un nextLink que se repitiera
+        // dejaría el bucle dando vueltas.
+        for ($pagina = 0; $pagina < 50 && $url; $pagina++) {
+            $respuesta = Http::withToken($this->token())
+                ->acceptJson()
+                ->timeout(60)
+                ->get($url, $query);
+
+            if ($respuesta->failed()) {
+                throw new RuntimeException($this->mensajeDeError($respuesta->json(), $respuesta->status(), $url));
+            }
+
+            $filas = array_merge($filas, $respuesta->json('value') ?? []);
+
+            if (count($filas) > $maxFilas) {
+                throw new RuntimeException("BC devolvió más de {$maxFilas} filas en {$servicio}: la consulta necesita un filtro más estrecho.");
+            }
+
+            // El nextLink ya trae las opciones incluidas. Se lee del array
+            // y no con json('@odata.nextLink'): esa forma parte la clave
+            // por el punto y devuelve siempre null.
+            $url = ($respuesta->json() ?? [])['@odata.nextLink'] ?? null;
+            $query = [];
+        }
+
+        return $filas;
+    }
+
     private function enviar(string $metodo, string $company, string $ruta, array $datos): array
     {
         $url = $this->url($company, $ruta);
@@ -87,11 +137,11 @@ class BusinessCentralClient
         return $respuesta->json() ?? [];
     }
 
-    private function url(string $company, string $ruta): string
+    private function url(string $company, string $ruta, ?string $entorno = null): string
     {
         $base = rtrim(config('bc.base_url'), '/');
         $tenant = config('bc.tenant_id');
-        $entorno = config('bc.environment');
+        $entorno = $entorno ?: config('bc.environment');
 
         return "{$base}/{$tenant}/{$entorno}/ODataV4/Company('{$company}')/{$ruta}";
     }

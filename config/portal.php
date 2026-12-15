@@ -334,4 +334,45 @@ return [
         ],
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Facturas del proveedor (15-dic-2026)
+    |--------------------------------------------------------------------------
+    |
+    | El proveedor consulta sus facturas y notas de crédito, pendientes de
+    | pago y ya pagadas. Se leen EN VIVO de Business Central (movimientos de
+    | proveedor, config bc.servicios.movs_proveedor): una copia que se
+    | atrasara le mostraría "pendiente" una factura que ya se pagó, que es
+    | justo la llamada que este módulo quiere evitar.
+    |
+    | - 'cache_minutos': cuánto vale una respuesta de BC antes de volver a
+    |   pedirla. Evita una consulta a BC por cada clic.
+    | - 'respaldo_horas': si BC no responde, se muestra la última respuesta
+    |   buena (avisando de cuándo es) durante este tiempo, en vez de un error.
+    | - 'dias_pagadas': rango por defecto de la pestaña de pagadas.
+    | - 'max_dias_rango': rango máximo que se le deja pedir (BC tarda unos
+    |   7 ms por fila: un proveedor grande son ~1000 documentos al año).
+    | - 'exigir_verificacion': el RUC de la ficha lo escribe el propio
+    |   proveedor, así que NO alcanza para mostrar cuentas por pagar: con
+    |   esto en true, además se exige que el correo de la cuenta (el que
+    |   Hanaska invitó) coincida con un correo de su ficha de proveedor en
+    |   BC, o su dominio propio, o que el proveedor ya esté Aprobado. Ver
+    |   FacturasProveedorService::estaVerificado().
+    */
+    'facturas' => [
+        'habilitado' => (bool) env('PORTAL_FACTURAS_HABILITADO', true),
+        'cache_minutos' => (int) env('PORTAL_FACTURAS_CACHE_MIN', 10),
+        'respaldo_horas' => (int) env('PORTAL_FACTURAS_RESPALDO_HORAS', 12),
+        'dias_pagadas' => (int) env('PORTAL_FACTURAS_DIAS_PAGADAS', 90),
+        'max_dias_rango' => (int) env('PORTAL_FACTURAS_MAX_DIAS', 366),
+        'exigir_verificacion' => (bool) env('PORTAL_FACTURAS_EXIGIR_VERIFICACION', true),
+        // Dominios de correo que no identifican a una empresa: coincidir
+        // en "gmail.com" no demuestra nada.
+        'dominios_genericos' => [
+            'gmail.com', 'hotmail.com', 'hotmail.es', 'outlook.com', 'outlook.es', 'live.com',
+            'yahoo.com', 'yahoo.es', 'icloud.com', 'msn.com', 'aol.com', 'protonmail.com',
+            'andinanet.net', 'uio.satnet.net', 'cablemodem.com.ec', 'puntonet.ec', 'tvcable.net.ec',
+        ],
+    ],
+
 ];

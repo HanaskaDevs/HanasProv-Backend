@@ -40,7 +40,20 @@ return [
         'ficha_proveedor' => env('BC_WS_FICHA_PROVEEDOR', 'Ficha_proveedor_Excel'),
         'banco_proveedor' => env('BC_WS_BANCO_PROVEEDOR', 'Ficha_banco_proveedor_Excel'),
         'datos_adicionales' => env('BC_WS_DATOS_ADICIONALES', 'Dat_Adicionales_Proveedor'),
+        // Movs. proveedores (página de movimientos de proveedor): facturas,
+        // notas de crédito, pagos y retenciones con su importe pendiente.
+        // SOLO LECTURA. Lo usa el módulo de Facturas del proveedor.
+        'movs_proveedor' => env('BC_WS_MOVS_PROVEEDOR', 'Movs_proveedores_Excel'),
     ],
+
+    /*
+     | Entorno del que se LEEN las facturas del proveedor. Va aparte de
+     | 'environment' (el de la escritura) a propósito: las facturas y los
+     | pagos reales están en Production aunque el posteo de proveedores se
+     | pruebe contra un sandbox. Leer de un sandbox le mostraría al
+     | proveedor una copia vieja de sus cuentas.
+     */
+    'entorno_lectura' => env('BC_ENTORNO_LECTURA', 'Production'),
 
     /*
      | Valores fijos para todo proveedor nacional, tomados del Excel de
