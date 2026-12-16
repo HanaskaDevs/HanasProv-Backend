@@ -162,7 +162,7 @@ class ProductoService
      *  - RECHAZADO, con correcciones pendientes de confirmar. Se edita, y
      *    tampoco cambia de estado acá: el reenvío lo hace después
      *    confirmarCorreccionProducto, que además exige que se haya tocado
-     *    algún documento.
+     *    algo desde el rechazo: un documento o los datos del producto.
      *
      *  - YA APROBADO. TAMBIÉN SE EDITA (decisión del usuario,
      *    10-sep-2026), pero editarlo lo DEVUELVE A CALIFICACIÓN: vuelve a
@@ -923,12 +923,30 @@ class ProductoService
      * funciona el registro de un producto nuevo (ver registrar()).
      *
      * Exige que ESTE producto tenga sus documentos obligatorios
-     * completos Y que al menos uno se haya subido DESPUÉS de
-     * Fecha_Calificacion (mismo dato que ya usa subirDocumento para
-     * decidir si el archivo viejo va a histórico) -> así un producto
-     * que nadie tocó desde el rechazo no se puede dar por corregido,
-     * aunque sus casillas de documentos estén "llenas" con los mismos
-     * archivos que el admin ya vio y rechazó.
+     * completos Y que se haya corregido ALGO después de
+     * Fecha_Calificacion -> así un producto que nadie tocó desde el
+     * rechazo no se puede dar por corregido, aunque sus casillas de
+     * documentos estén "llenas" con los mismos archivos que ya se
+     * vieron y rechazaron. "Algo" es cualquiera de las dos cosas:
+     *
+     *  - un documento subido después del rechazo (mismo dato que ya usa
+     *    subirDocumento para decidir si el archivo viejo va a histórico), o
+     *
+     *  - los DATOS del producto editados después del rechazo
+     *    (Fecha_Modificacion: precio, nombre, unidad, medidas, categoría).
+     *
+     * Lo segundo se agregó el 16-dic-2026. Hasta entonces solo contaban
+     * los documentos, y eso dejaba sin salida al rechazo más común de
+     * Compras y Catálogo, que no es por un documento sino por un dato:
+     * "el costo no es correcto, el costo es $1.25". El proveedor corregía
+     * el precio con "Editar" y al registrar la corrección recibía
+     * "Todavía no reemplazaste ningún documento": para reenviarlo tenía
+     * que volver a subir un PDF idéntico sin que nadie se lo pidiera.
+     * Ese día había 12 productos de 5 proveedores atascados así.
+     *
+     * El rechazo NO escribe Fecha_Modificacion (ni el de Compras ni el de
+     * Calidad), así que una Fecha_Modificacion posterior al rechazo es
+     * siempre una edición hecha después de leer el motivo.
      */
     public function confirmarCorreccionProducto(Usuario $usuario, int $idEmpresaActiva, int $idProducto, ?int $idProveedorObjetivo = null): void
     {
@@ -955,7 +973,12 @@ class ProductoService
             ]);
         }
 
+        $seEditaronLosDatos = $producto->Fecha_Calificacion !== null
+            && $producto->Fecha_Modificacion !== null
+            && $producto->Fecha_Modificacion->gt($producto->Fecha_Calificacion);
+
         $seTocoAlgoDesdeElRechazo = $producto->Fecha_Calificacion === null
+            || $seEditaronLosDatos
             || $documentosActivos->contains(
                 fn (DocumentoProducto $doc) => $doc->Fecha_Creacion !== null
                     && $doc->Fecha_Creacion->gt($producto->Fecha_Calificacion)
@@ -963,11 +986,18 @@ class ProductoService
 
         if (! $seTocoAlgoDesdeElRechazo) {
             throw ValidationException::withMessages([
-                'producto' => ['Todavía no reemplazaste ningún documento desde que se rechazó este producto.'],
+                'producto' => ['Todavía no corregiste nada desde que se rechazó este producto. Revisa el motivo y corrige lo que se indica: los datos del producto (con "Editar") o el documento que corresponda.'],
             ]);
         }
 
-        DB::transaction(function () use ($proveedor, $producto) {
+        // $idProveedorObjetivo TIENE que entrar al closure: adentro se usa
+        // para preguntar si quedan rechazados. Desde el 23-oct-2026 (cuando
+        // se agregó paraQuienMira a esa consulta) no entraba, y PHP lo
+        // trataba como variable inexistente: la transacción se deshacía
+        // con un error 500 y NINGUNA corrección llegaba a registrarse,
+        // tampoco la de quien sí había reemplazado un documento. Nadie lo
+        // vio porque en pantalla salía un "Intenta de nuevo" genérico.
+        DB::transaction(function () use ($proveedor, $producto, $idProveedorObjetivo) {
             $producto->forceFill([
                 'Bloqueado' => 1,
                 'Estado_Calificacion' => 'Pendiente',
