@@ -17,16 +17,10 @@ class UsuarioResource extends JsonResource
             'tipo_usuario' => $this->Tipo_Usuario,
             'requiere_cambio_password' => (bool) $this->Requiere_Cambio_Password,
             /*
-             * ¿Es la persona que resuelve las solicitudes de arribo
-             * tardío? (12-nov-2026, pedido del usuario: "al usuario
-             * vacurio@hanaska.com que le salga el apartado aprobaciones
-             * de arribo").
-             *
-             * La regla vive en el modelo (Usuario::
-             * resuelveAprobacionesArribo: su correo es el de
-             * portal.email_aprobacion_arribo) porque la comparten el
-             * menú y el permiso del backend
-             * (HorarioEntregaService::verificarAccesoResolverAprobacion).
+             * ¿Le sale "Aprobaciones de arribo"? Desde el 18-dic-2026: los
+             * aprobadores de Bodega por clasificación y quien tenga hoy una
+             * delegación suya (antes, una sola persona). La regla vive en
+             * AprobadoresArriboService, la misma del permiso del backend.
              * Acá solo se expone al frontend para DIBUJAR el ítem.
              */
             'resuelve_aprobaciones_arribo' => $this->resource->resuelveAprobacionesArribo(),

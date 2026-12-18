@@ -5,6 +5,7 @@ namespace App\Modules\Horarios_Entrega\Http\Controllers;
 use App\Http\Controllers\Controller;
 use App\Modules\Horarios_Entrega\Models\HorarioEntregaProveedor;
 use App\Modules\Horarios_Entrega\Services\AnuncioVozAudioService;
+use App\Modules\Horarios_Entrega\Services\AprobadoresArriboService;
 use App\Modules\Horarios_Entrega\Services\CargaMasivaHorariosService;
 use App\Modules\Horarios_Entrega\Services\FueraPlanificacionService;
 use App\Modules\Horarios_Entrega\Services\HorarioEntregaService;
@@ -16,7 +17,8 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
  * Calendario de Horarios de Entrega de Proveedores. Los permisos
  * (lectura y gestión: Sistemas/Admin/Compras/Calidad;
  * cambios de estado: Guardia/Sistemas/Calidad; resolver solicitudes de
- * aprobación: solo Calidad/Sistemas) los valida el service, no estas
+ * aprobación: Bodega por clasificación y sus delegados, con Sistemas de
+ * respaldo, ver AprobadoresArriboService) los valida el service, no estas
  * rutas -> mismo criterio que Auditorías.
  */
 class HorarioEntregaController extends Controller
@@ -24,7 +26,8 @@ class HorarioEntregaController extends Controller
     public function __construct(
         protected HorarioEntregaService $servicio,
         protected CargaMasivaHorariosService $cargaMasiva,
-        protected FueraPlanificacionService $fueraPlanificacion
+        protected FueraPlanificacionService $fueraPlanificacion,
+        protected AprobadoresArriboService $aprobadores
     ) {
     }
 
@@ -203,11 +206,19 @@ class HorarioEntregaController extends Controller
         return response()->json($solicitud, 201);
     }
 
-    /** Calidad: solicitudes de arribo pendientes de la empresa activa. */
+    /** Bodega: solicitudes de arribo de hoy por resolver que le tocan. */
     public function solicitudesPendientes(Request $request): JsonResponse
     {
         return response()->json(
             $this->servicio->listarSolicitudesPendientes($request->user(), $this->idEmpresa($request))
+        );
+    }
+
+    /** Las de hoy que ya resolvió alguien ("ya la aprobó X"). */
+    public function solicitudesResueltas(Request $request): JsonResponse
+    {
+        return response()->json(
+            $this->servicio->listarSolicitudesResueltasHoy($request->user(), $this->idEmpresa($request))
         );
     }
 
@@ -220,13 +231,49 @@ class HorarioEntregaController extends Controller
 
     public function rechazarSolicitud(Request $request, int $solicitud): JsonResponse
     {
+        // La columna es de 250 caracteres.
+        $datos = $request->validate(['motivo' => ['nullable', 'string', 'max:250']]);
+
         $resultado = $this->servicio->rechazarSolicitud(
             $request->user(),
             $this->idEmpresa($request),
             $solicitud,
-            $request->input('motivo')
+            $datos['motivo'] ?? null
         );
 
         return response()->json($resultado);
+    }
+
+    /** Delegaciones de las aprobaciones de arribo (18-dic-2026). */
+    public function delegaciones(Request $request): JsonResponse
+    {
+        return response()->json($this->aprobadores->panelDelegaciones($request->user(), $this->idEmpresa($request)));
+    }
+
+    public function crearDelegacion(Request $request): JsonResponse
+    {
+        $delegacion = $this->aprobadores->crearDelegacion($request->user(), $this->idEmpresa($request), $request->all());
+
+        return response()->json(['id_delegacion' => $delegacion->Id_Delegacion_Aprobacion_Arribo], 201);
+    }
+
+    public function anularDelegacion(Request $request, int $delegacion): JsonResponse
+    {
+        $this->aprobadores->anularDelegacion($request->user(), $this->idEmpresa($request), $delegacion);
+
+        return response()->json(['anulada' => true]);
+    }
+
+    /** Quién aprueba cada clasificación y la lista de supervisores (Sistemas). */
+    public function configuracionAprobadores(Request $request): JsonResponse
+    {
+        return response()->json($this->aprobadores->configuracion($request->user(), $this->idEmpresa($request)));
+    }
+
+    public function guardarConfiguracionAprobadores(Request $request): JsonResponse
+    {
+        return response()->json(
+            $this->aprobadores->guardarConfiguracion($request->user(), $this->idEmpresa($request), $request->all())
+        );
     }
 }

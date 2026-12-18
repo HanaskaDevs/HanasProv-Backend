@@ -6,6 +6,7 @@ use App\Models\Empresa;
 use App\Modules\Auth\Models\Usuario;
 use App\Modules\Configuraciones\Models\Configuracion;
 use App\Modules\Horarios_Entrega\Mail\SolicitudAprobacionArriboMail;
+use App\Modules\Horarios_Entrega\Mail\SolicitudArriboResueltaMail;
 use App\Modules\Horarios_Entrega\Notifications\ArriboProveedorNotification;
 use App\Modules\Horarios_Entrega\Models\HorarioEntregaEstadoDiario;
 use App\Modules\Horarios_Entrega\Models\HorarioEntregaProveedor;
@@ -47,11 +48,13 @@ use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
  *
  *   Desde Programado/Atrasado: el Guardia marca arribo directo -> Arribo.
  *   Desde Rechazado: el Guardia YA NO puede marcar arribo directo -> solo
- *       puede mandar una Solicitud_Aprobacion_Arribo (correo a
- *       config('portal.email_aprobacion_arribo')). Si Calidad la aprueba,
- *       recién ahí pasa a Arribo (con la Hora_Arribo_Real = el momento en
- *       que el Guardia mandó la solicitud, no el momento de la aprobación).
- *       Si la rechaza, el horario queda Rechazado en firme.
+ *       puede mandar una Solicitud_Aprobacion_Arribo, que le llega a Bodega
+ *       según la clasificación (18-dic-2026, ver AprobadoresArriboService;
+ *       antes era Calidad / Valeria Acurio). Si la aprueban, recién ahí pasa
+ *       a Arribo (con la Hora_Arribo_Real = el momento en que el Guardia
+ *       mandó la solicitud, no el momento de la aprobación). Si la
+ *       rechazan, el horario queda Rechazado en firme. Vale la primera
+ *       respuesta.
  *
  *   Arribo -> En_Recepcion -> Recibido: estos 2 pasos YA NO se marcan a
  *       mano (antes lo hacía Compras) -> los dispara en automático
@@ -222,28 +225,23 @@ class HorarioEntregaService
     }
 
     /**
-     * Aprobar/rechazar una solicitud de arribo tardío: Calidad (el equipo
-     * que lo resuelve), Sistemas como respaldo y LA PERSONA DESIGNADA,
-     * sea cual sea su rol.
-     *
-     * Lo tercero se agregó el 12-nov-2026: el correo configurado
-     * (portal.email_aprobacion_arribo) es el de alguien con rol Admin, y
-     * Admin está afuera a propósito -> recibía el aviso por correo pero
-     * la bandeja le respondía 403, incluso entrando por el enlace de ese
-     * mismo correo. Ahora la designación por persona vale también acá, y
-     * es la MISMA regla con la que se dibuja el ítem del menú
-     * (Usuario::resuelveAprobacionesArribo). Sigue sin abrirse a todo el
-     * rol Admin: es un solo correo.
+     * Entrar a la bandeja de aprobaciones de arribo: los aprobadores de
+     * Bodega y quien tenga hoy una delegación suya (18-dic-2026, pedido del
+     * usuario; antes Calidad y la persona designada, Valeria Acurio), y
+     * Sistemas como respaldo. La designación es por persona, no por rol: ver
+     * AprobadoresArriboService. Qué solicitudes ve cada uno lo decide su
+     * clasificación (listarSolicitudesPendientes).
      */
     private function verificarAccesoResolverAprobacion(Usuario $usuario, int $idEmpresa): void
     {
-        $tieneAcceso = $usuario->esSistemas($idEmpresa)
-            || $usuario->esCalidad($idEmpresa)
-            || $usuario->resuelveAprobacionesArribo();
-
-        if (! $tieneAcceso) {
-            throw new AccessDeniedHttpException('Solo Calidad puede aprobar o rechazar una solicitud de arribo.');
+        if (! $this->aprobadores()->entraALaBandeja($usuario, $idEmpresa)) {
+            throw new AccessDeniedHttpException('Las aprobaciones de arribo las resuelve Bodega.');
         }
+    }
+
+    private function aprobadores(): AprobadoresArriboService
+    {
+        return app(AprobadoresArriboService::class);
     }
 
     // ------------------------------------------------------------------
@@ -845,9 +843,9 @@ class HorarioEntregaService
 
     /**
      * El Guardia pide aprobación para registrar un arribo que ya cayó en
-     * Rechazado. Manda correo a Calidad (config('portal.
-     * email_aprobacion_arribo')) y queda pendiente hasta que se
-     * apruebe/rechace desde /calendario/aprobaciones.
+     * Rechazado. Le llega por correo a quien aprueba cada clasificación del
+     * bloque (o a su delegado de hoy) y queda pendiente hasta que alguno la
+     * apruebe o rechace desde /calendario/aprobaciones.
      */
     public function solicitarAprobacion(Usuario $usuario, int $idEmpresa, HorarioEntregaProveedor $horario): SolicitudAprobacionArribo
     {
@@ -890,15 +888,23 @@ class HorarioEntregaService
             ]);
         }
 
+        // Las clasificaciones de TODOS los turnos del bloque deciden a quién
+        // le llega (18-dic-2026): Perecibles y No perecibles juntos -> a los
+        // dos aprobadores, y vale el primero que responda.
+        $clasificaciones = AprobadoresArriboService::ordenar(
+            HorarioEntregaProveedor::whereIn('Id_Horario_Entrega_Proveedor', $bloque['ids'])->pluck('Clasificacion')
+        ) ?: [$horario->Clasificacion];
+
         $solicitud = SolicitudAprobacionArribo::create([
             'Id_Horario_Entrega_Proveedor' => $horario->Id_Horario_Entrega_Proveedor,
             'Fecha' => $hoy->toDateString(),
             'Solicitado_Por' => $usuario->Id_Usuario,
             'Fecha_Solicitud' => $hoy,
             'Estado' => 'Pendiente',
+            'Clasificaciones' => implode(',', $clasificaciones),
         ]);
 
-        $this->notificarSolicitudAprobacion($horario, $usuario, $solicitud);
+        $this->notificarSolicitudAprobacion($horario, $usuario, $solicitud, $bloque['horas'] ?? []);
 
         return $solicitud;
     }
@@ -964,46 +970,107 @@ class HorarioEntregaService
             ->get();
     }
 
-    private function notificarSolicitudAprobacion(HorarioEntregaProveedor $horario, Usuario $solicitante, SolicitudAprobacionArribo $solicitud): void
+    /**
+     * Correo a quien aprueba cada clasificación de la solicitud (o a su
+     * delegado de hoy, con copia al titular), 18-dic-2026. Uno por persona:
+     * al que lleva No perecibles y Fruver le llega uno solo.
+     *
+     * No corta la solicitud si el correo falla: ya quedó guardada y se ve en
+     * la bandeja; el Guardia tiene al proveedor esperando.
+     *
+     * @param  list<string>  $horasCitadas  las horas del bloque de turnos seguidos
+     */
+    private function notificarSolicitudAprobacion(HorarioEntregaProveedor $horario, Usuario $solicitante, SolicitudAprobacionArribo $solicitud, array $horasCitadas = []): void
     {
-        $destinatario = config('portal.email_aprobacion_arribo');
+        try {
+            $clasificaciones = $solicitud->clasificaciones();
+            $destinatarios = $this->aprobadores()->destinatarios($clasificaciones, (int) $horario->Id_Empresa, $solicitud->Fecha);
 
-        if (! $destinatario) {
-            return;
+            if ($destinatarios === []) {
+                Log::warning('Solicitud de arribo sin aprobador configurado', [
+                    'id_solicitud_aprobacion_arribo' => $solicitud->Id_Solicitud_Aprobacion_Arribo,
+                    'clasificaciones' => $clasificaciones,
+                ]);
+
+                return;
+            }
+
+            $urlRevision = rtrim(config('app.frontend_url'), '/') . '/calendario/aprobaciones';
+            $horas = $horasCitadas !== [] ? implode(' y ', $horasCitadas) : substr((string) $horario->Hora_Llegada, 0, 5);
+
+            foreach ($destinatarios as $destinatario) {
+                $envio = Mail::to($destinatario['correo']);
+
+                if ($destinatario['copia'] !== []) {
+                    $envio->cc($destinatario['copia']);
+                }
+
+                $envio->send(new SolicitudAprobacionArriboMail(
+                    $horario->proveedor?->nombreVisible() ?? 'Proveedor',
+                    $horas,
+                    $solicitante->Nombre_Completo,
+                    $solicitud->Fecha_Solicitud->format('d/m/Y H:i'),
+                    $urlRevision,
+                    AprobadoresArriboService::etiquetas($clasificaciones),
+                    $destinatario['en_reemplazo_de'] !== [] ? implode(' y ', $destinatario['en_reemplazo_de']) : null,
+                    count($destinatarios) > 1,
+                ));
+            }
+        } catch (\Throwable $e) {
+            Log::error('No se pudo avisar la solicitud de arribo', [
+                'id_solicitud_aprobacion_arribo' => $solicitud->Id_Solicitud_Aprobacion_Arribo,
+                'error' => $e->getMessage(),
+            ]);
         }
-
-        $proveedor = $horario->proveedor;
-        $urlRevision = rtrim(config('app.frontend_url'), '/') . '/calendario/aprobaciones';
-
-        Mail::to($destinatario)->send(new SolicitudAprobacionArriboMail(
-            ($proveedor?->nombreVisible() ?? 'Proveedor'),
-            $horario->Hora_Llegada,
-            $solicitante->Nombre_Completo,
-            $solicitud->Fecha_Solicitud->format('d/m/Y H:i'),
-            $urlRevision,
-        ));
     }
 
-    /** Calidad: lista las solicitudes de arribo pendientes de la empresa activa. */
+    /**
+     * Bandeja: las solicitudes de hoy por resolver que le tocan a esta
+     * persona (su clasificación o la de quien le delegó; Sistemas, todas).
+     */
     public function listarSolicitudesPendientes(Usuario $usuario, int $idEmpresa): Collection
+    {
+        return $this->solicitudesDeHoyQueVe($usuario, $idEmpresa, true);
+    }
+
+    /**
+     * Las de hoy que ya resolvió alguien (18-dic-2026): así el segundo
+     * aprobador de una solicitud compartida ve "ya la aprobó X" en vez de
+     * quedarse buscándola.
+     */
+    public function listarSolicitudesResueltasHoy(Usuario $usuario, int $idEmpresa): Collection
+    {
+        return $this->solicitudesDeHoyQueVe($usuario, $idEmpresa, false);
+    }
+
+    private function solicitudesDeHoyQueVe(Usuario $usuario, int $idEmpresa, bool $pendientes): Collection
     {
         $this->verificarAccesoResolverAprobacion($usuario, $idEmpresa);
 
-        return SolicitudAprobacionArribo::whereHas(
+        $hoy = now();
+        $esSistemas = $usuario->esSistemas($idEmpresa);
+        $queResuelve = $this->aprobadores()->clasificacionesQueResuelve($usuario, $idEmpresa, $hoy);
+
+        $consulta = SolicitudAprobacionArribo::whereHas(
             'horario',
             fn ($q) => $q->where('Id_Empresa', $idEmpresa)
         )
-            ->where('Estado', 'Pendiente')
             // SOLO LAS DE HOY (12-nov-2026, pedido del usuario): una
             // solicitud de arribo pide permiso para registrar una entrega
             // que está ocurriendo AHORA. La de ayer ya no se puede
             // resolver -el camión se fue- y lo único que hacía era
             // ensuciar la bandeja. Las viejas quedan en la tabla con su
             // estado Pendiente; no se tocan.
-            ->whereDate('Fecha', now()->toDateString())
-            ->with(['horario.proveedor', 'solicitante'])
-            ->orderBy('Fecha_Solicitud')
-            ->get()
+            ->whereDate('Fecha', $hoy->toDateString())
+            ->with(['horario.proveedor', 'solicitante', 'resolutor']);
+
+        $pendientes
+            ? $consulta->where('Estado', 'Pendiente')->orderBy('Fecha_Solicitud')
+            : $consulta->where('Estado', '<>', 'Pendiente')->orderByDesc('Fecha_Resolucion');
+
+        return $consulta->get()
+            ->filter(fn (SolicitudAprobacionArribo $s) => $esSistemas
+                || array_intersect(array_keys($queResuelve), $s->clasificaciones()) !== [])
             ->map(fn (SolicitudAprobacionArribo $s) => [
                 'id_solicitud_aprobacion_arribo' => $s->Id_Solicitud_Aprobacion_Arribo,
                 'id_horario_entrega_proveedor' => $s->Id_Horario_Entrega_Proveedor,
@@ -1012,6 +1079,12 @@ class HorarioEntregaService
                 'fecha' => $s->Fecha->format('Y-m-d'),
                 'solicitado_por' => $s->solicitante?->Nombre_Completo,
                 'fecha_solicitud' => $s->Fecha_Solicitud->format('Y-m-d H:i'),
+                'clasificaciones' => $s->clasificaciones(),
+                'en_reemplazo_de' => AprobadoresArriboService::enReemplazoDe($queResuelve, $s),
+                'estado' => $s->Estado,
+                'resuelto_por' => $s->resolutor?->Nombre_Completo,
+                'fecha_resolucion' => $s->Fecha_Resolucion?->format('Y-m-d H:i'),
+                'comentario_resolucion' => $s->Comentario_Resolucion,
             ])
             ->values();
     }
@@ -1027,6 +1100,10 @@ class HorarioEntregaService
             : [(int) $solicitud->Id_Horario_Entrega_Proveedor];
 
         DB::transaction(function () use ($usuario, $solicitud, $ids) {
+            // Primero se toma la solicitud: si dos aprobadores aprietan a la
+            // vez, solo uno la cambia y el otro recibe "ya la aprobó X".
+            $this->tomarSolicitud($solicitud, $usuario, 'Aprobada');
+
             foreach ($ids as $id) {
                 $estadoDiario = HorarioEntregaEstadoDiario::firstOrNew([
                     'Id_Horario_Entrega_Proveedor' => $id,
@@ -1034,7 +1111,7 @@ class HorarioEntregaService
                 ]);
 
                 // La Hora_Arribo_Real queda en el momento en que el Guardia
-                // avisó (Fecha_Solicitud), no en el momento en que Calidad
+                // avisó (Fecha_Solicitud), no en el momento en que se
                 // aprobó -> es la hora real en que el proveedor llegó.
                 $estadoDiario->fill([
                     'Hora_Arribo_Real' => $estadoDiario->Hora_Arribo_Real ?? $solicitud->Fecha_Solicitud,
@@ -1043,29 +1120,99 @@ class HorarioEntregaService
                     'Fecha_Modificacion' => now(),
                 ])->save();
             }
-
-            $solicitud->forceFill([
-                'Estado' => 'Aprobada',
-                'Resuelto_Por' => $usuario->Id_Usuario,
-                'Fecha_Resolucion' => now(),
-            ])->save();
         });
 
-        return $solicitud->fresh(['horario.proveedor']);
+        $resuelta = $solicitud->fresh(['horario.proveedor', 'resolutor']);
+        $this->avisarResolucion($resuelta, $usuario);
+
+        return $resuelta;
     }
 
     public function rechazarSolicitud(Usuario $usuario, int $idEmpresa, int $idSolicitud, ?string $motivo): SolicitudAprobacionArribo
     {
         $solicitud = $this->solicitudDeLaEmpresa($usuario, $idEmpresa, $idSolicitud);
 
-        $solicitud->forceFill([
-            'Estado' => 'Rechazada',
-            'Resuelto_Por' => $usuario->Id_Usuario,
-            'Fecha_Resolucion' => now(),
-            'Comentario_Resolucion' => $motivo,
-        ])->save();
+        DB::transaction(fn () => $this->tomarSolicitud($solicitud, $usuario, 'Rechazada', $motivo));
 
-        return $solicitud->fresh(['horario.proveedor']);
+        $resuelta = $solicitud->fresh(['horario.proveedor', 'resolutor']);
+        $this->avisarResolucion($resuelta, $usuario);
+
+        return $resuelta;
+    }
+
+    /**
+     * Cambia la solicitud SOLO si sigue Pendiente (un UPDATE con la
+     * condición): con dos aprobadores, vale la primera respuesta.
+     */
+    private function tomarSolicitud(SolicitudAprobacionArribo $solicitud, Usuario $usuario, string $estado, ?string $motivo = null): void
+    {
+        $cambiadas = SolicitudAprobacionArribo::whereKey($solicitud->getKey())
+            ->where('Estado', 'Pendiente')
+            ->update([
+                'Estado' => $estado,
+                'Resuelto_Por' => $usuario->Id_Usuario,
+                // Texto ISO con T: SQL Server lo lee igual con DATEFORMAT dmy (ver BaseModel).
+                'Fecha_Resolucion' => now()->format('Y-m-d\TH:i:s'),
+                'Comentario_Resolucion' => $motivo,
+            ]);
+
+        if ($cambiadas === 0) {
+            throw ValidationException::withMessages([
+                'solicitud' => [$this->mensajeYaResuelta($solicitud->fresh('resolutor'))],
+            ]);
+        }
+    }
+
+    private function mensajeYaResuelta(?SolicitudAprobacionArribo $solicitud): string
+    {
+        if (! $solicitud || $solicitud->Estado === 'Pendiente') {
+            return 'Esta solicitud ya fue resuelta.';
+        }
+
+        $verbo = $solicitud->Estado === 'Aprobada' ? 'aprobó' : 'rechazó';
+        $quien = $solicitud->resolutor?->Nombre_Completo ?? 'otra persona';
+        $hora = $solicitud->Fecha_Resolucion ? ' a las ' . $solicitud->Fecha_Resolucion->format('H:i') : '';
+
+        return "Ya la {$verbo} {$quien}{$hora}. No tienes que hacer nada.";
+    }
+
+    /**
+     * Avisa a los demás que recibieron la solicitud que ya está resuelta
+     * (18-dic-2026, pedido del usuario: "y a sparrales solo decirle que ya
+     * está aprobado"). Al que la resolvió no le llega nada.
+     */
+    private function avisarResolucion(SolicitudAprobacionArribo $solicitud, Usuario $quien): void
+    {
+        try {
+            $destinatarios = $this->aprobadores()->destinatarios(
+                $solicitud->clasificaciones(),
+                (int) $solicitud->horario?->Id_Empresa,
+                $solicitud->Fecha
+            );
+
+            $correos = collect($destinatarios)
+                ->flatMap(fn (array $d) => [$d['correo'], ...$d['copia']])
+                ->unique()
+                ->reject(fn (string $correo) => $correo === AprobadoresArriboService::normalizarCorreo($quien->Email))
+                ->values();
+
+            foreach ($correos as $correo) {
+                Mail::to($correo)->send(new SolicitudArriboResueltaMail(
+                    $solicitud->horario?->proveedor?->nombreVisible() ?? 'Proveedor',
+                    substr((string) $solicitud->horario?->Hora_Llegada, 0, 5),
+                    AprobadoresArriboService::etiquetas($solicitud->clasificaciones()),
+                    $solicitud->Estado === 'Aprobada',
+                    $quien->Nombre_Completo,
+                    $solicitud->Fecha_Resolucion?->format('H:i') ?? now()->format('H:i'),
+                    $solicitud->Comentario_Resolucion,
+                ));
+            }
+        } catch (\Throwable $e) {
+            Log::error('No se pudo avisar que la solicitud de arribo ya se resolvió', [
+                'id_solicitud_aprobacion_arribo' => $solicitud->Id_Solicitud_Aprobacion_Arribo,
+                'error' => $e->getMessage(),
+            ]);
+        }
     }
 
     private function solicitudDeLaEmpresa(Usuario $usuario, int $idEmpresa, int $idSolicitud): SolicitudAprobacionArribo
@@ -1076,12 +1223,16 @@ class HorarioEntregaService
             'horario',
             fn ($q) => $q->where('Id_Empresa', $idEmpresa)
         )
-            ->with('horario')
+            ->with(['horario', 'resolutor'])
             ->findOrFail($idSolicitud);
+
+        if (! $this->aprobadores()->puedeResolver($usuario, $idEmpresa, $solicitud)) {
+            throw new AccessDeniedHttpException('Esta solicitud es de una clasificación que no te toca aprobar.');
+        }
 
         if ($solicitud->Estado !== 'Pendiente') {
             throw ValidationException::withMessages([
-                'solicitud' => ['Esta solicitud ya fue resuelta.'],
+                'solicitud' => [$this->mensajeYaResuelta($solicitud)],
             ]);
         }
 

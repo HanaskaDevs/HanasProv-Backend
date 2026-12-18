@@ -10,9 +10,10 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * Un horario cayó a Rechazado (pasaron los
  * config('portal.minutos_atrasado_a_rechazado') minutos sin que el Guardia
  * marque arribo) y el Guardia pidió que igual se registre, porque el
- * proveedor sí llegó -> queda pendiente hasta que Calidad (Valeria) la
- * apruebe o rechace desde el portal. Ver HorarioEntregaService::
- * solicitarAprobacion/aprobarSolicitud/rechazarSolicitud.
+ * proveedor sí llegó -> queda pendiente hasta que Bodega la apruebe o
+ * rechace desde el portal (desde el 18-dic-2026; antes Calidad y Valeria
+ * Acurio). Ver HorarioEntregaService::solicitarAprobacion/aprobarSolicitud/
+ * rechazarSolicitud y AprobadoresArriboService.
  */
 class SolicitudAprobacionArribo extends BaseModel
 {
@@ -22,8 +23,28 @@ class SolicitudAprobacionArribo extends BaseModel
 
     protected $fillable = [
         'Id_Horario_Entrega_Proveedor', 'Fecha', 'Solicitado_Por', 'Fecha_Solicitud',
-        'Estado', 'Resuelto_Por', 'Fecha_Resolucion', 'Comentario_Resolucion',
+        'Estado', 'Resuelto_Por', 'Fecha_Resolucion', 'Comentario_Resolucion', 'Clasificaciones',
     ];
+
+    /**
+     * Clasificaciones de los turnos que cubre (deciden quién la resuelve).
+     * Las solicitudes de antes del 18-dic-2026 no las guardaban: se usa la
+     * del turno.
+     *
+     * @return list<string>
+     */
+    public function clasificaciones(): array
+    {
+        $guardadas = array_values(array_filter(array_map('trim', explode(',', (string) $this->Clasificaciones))));
+
+        if ($guardadas !== []) {
+            return $guardadas;
+        }
+
+        $delTurno = $this->horario?->Clasificacion;
+
+        return $delTurno ? [$delTurno] : [];
+    }
 
     protected $casts = [
         'Fecha' => 'date',

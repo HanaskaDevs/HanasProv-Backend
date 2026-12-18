@@ -37,6 +37,18 @@
               aprobación para registrar su arribo. El horario quedó marcado como <strong>Rechazado</strong> y
               solo puede pasar a Arribo si esta solicitud se aprueba.
             </p>
+            @if (! empty($enReemplazoDe))
+            <p style="margin:0 0 16px 0; font-size:14px; line-height:1.6; color:#142831; background-color:#fff8e6; border:1px solid #f1d58a; border-radius:8px; padding:10px 12px;">
+              Te llega porque hoy reemplazas a <strong>{{ $enReemplazoDe }}</strong> en las aprobaciones de arribo.
+            </p>
+            @endif
+            @if (! empty($compartida))
+            <p style="margin:0 0 16px 0; font-size:14px; line-height:1.6; color:#142831;">
+              El camión trae mercadería de varias clasificaciones, así que esta solicitud también le llegó a
+              quien aprueba las otras. <strong>Basta con que uno la apruebe</strong>: si alguien ya lo hizo,
+              el portal te lo va a mostrar.
+            </p>
+            @endif
           </td>
         </tr>
 
@@ -53,6 +65,12 @@
                       <td style="font-size:13px; color:#6b7c82; padding:4px 0;">Hora programada</td>
                       <td align="right" style="font-size:14px; color:#142831; padding:4px 0;">{{ $horaProgramada }}</td>
                     </tr>
+                    @if (! empty($clasificaciones))
+                    <tr>
+                      <td style="font-size:13px; color:#6b7c82; padding:4px 0;">Clasificación</td>
+                      <td align="right" style="font-size:14px; color:#142831; padding:4px 0;">{{ $clasificaciones }}</td>
+                    </tr>
+                    @endif
                     <tr>
                       <td style="font-size:13px; color:#6b7c82; padding:4px 0;">Solicitado por</td>
                       <td align="right" style="font-size:14px; color:#142831; padding:4px 0;">{{ $nombreSolicitante }}</td>

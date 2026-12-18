@@ -10,8 +10,8 @@ use Illuminate\Mail\Mailables\Envelope;
 use Illuminate\Queue\SerializesModels;
 
 /**
- * Aviso a quien aprueba (config('portal.email_aprobacion_arribo'), en
- * pruebas iflores@hanaska.com): un horario cayó a Rechazado y el Guardia
+ * Aviso a quien aprueba (Bodega según la clasificación, ver
+ * AprobadoresArriboService): un horario cayó a Rechazado y el Guardia
  * pide igual registrar el arribo -> mismo patrón visual que
  * SolicitudCambioPrecioMail (plantilla Blade con marca, ver
  * resources/views/emails/solicitud-aprobacion-arribo.blade.php).
@@ -29,12 +29,22 @@ class SolicitudAprobacionArriboMail extends Mailable implements ShouldQueue
 {
     use Queueable, SerializesModels;
 
+    /**
+     * 18-dic-2026: le llega a Bodega según la clasificación. $enReemplazoDe
+     * es el aprobador que delegó ese día (null si es el titular) y
+     * $compartida dice si también les llegó a otros aprobadores (vale la
+     * primera respuesta). Con valores por defecto para que un trabajo viejo
+     * en la cola se pueda seguir mandando.
+     */
     public function __construct(
         public string $nombreProveedor,
         public string $horaProgramada,
         public string $nombreSolicitante,
         public string $fechaSolicitud,
         public string $urlRevision,
+        public string $clasificaciones = '',
+        public ?string $enReemplazoDe = null,
+        public bool $compartida = false,
     ) {
     }
 
@@ -55,6 +65,9 @@ class SolicitudAprobacionArriboMail extends Mailable implements ShouldQueue
                 'nombreSolicitante' => $this->nombreSolicitante,
                 'fechaSolicitud' => $this->fechaSolicitud,
                 'urlRevision' => $this->urlRevision,
+                'clasificaciones' => $this->clasificaciones,
+                'enReemplazoDe' => $this->enReemplazoDe,
+                'compartida' => $this->compartida,
             ],
         );
     }

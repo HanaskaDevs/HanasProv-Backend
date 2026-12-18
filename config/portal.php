@@ -246,17 +246,35 @@ return [
     | HorarioEntregaService). Si el Guardia no marca "arribó" dentro de
     | 'minutos_atrasado_a_rechazado' desde la Hora_Llegada programada, el
     | horario pasa solo a Rechazado y el Guardia ya no puede marcar arribo
-    | directo: solo puede mandar una Solicitud_Aprobacion_Arribo, que se
-    | avisa por correo a este destinatario. En pruebas apunta a
-    | iflores@hanaska.com; cuando se confirme el correo real de Valeria en
-    | producción, este es el ÚNICO lugar que hay que cambiar (variable de
-    | entorno, sin tocar código).
+    | directo: solo puede mandar una Solicitud_Aprobacion_Arribo, que la
+    | resuelve Bodega (ver 'aprobacion_arribo' abajo).
     */
-    // 12-nov-2026: además de recibir el correo, este es el usuario al que
-    // el portal le muestra el ítem "Aprobaciones de arribo" en el menú
-    // (ver UsuarioResource::resuelve_aprobaciones_arribo). Cambiar la
-    // variable de entorno mueve las dos cosas a la vez.
-    'email_aprobacion_arribo' => env('PORTAL_EMAIL_APROBACION_ARRIBO', 'vacurio@hanaska.com'),
+    /*
+    | Quién aprueba los arribos tardíos (18-dic-2026, pedido del usuario: ya
+    | no Valeria Acurio sino Bodega, según la clasificación del turno):
+    |   - Perecibles: sparrales@hanaska.com
+    |   - No perecibles y Fruver: wnacimba@hanaska.com
+    | Si el camión trae turnos de varias clasificaciones (turnos seguidos),
+    | la solicitud les llega a todos los que correspondan y vale la primera
+    | respuesta. Cada aprobador puede delegar sus aprobaciones por días a un
+    | supervisor (tabla Delegacion_Aprobacion_Arribo).
+    |
+    | Estos valores son SOLO el punto de partida: Sistemas los cambia desde el
+    | portal (Aprobaciones de arribo -> Quién aprueba), que los guarda en
+    | Configuracion y manda sobre lo de acá. Ver AprobadoresArriboService.
+    | 'supervisores': correos separados por coma (los que pueden recibir una
+    | delegación, además de los otros aprobadores).
+    */
+    'aprobacion_arribo' => [
+        'aprobadores' => [
+            'Perecibles' => env('PORTAL_ARRIBO_APROBADOR_PERECIBLES', 'sparrales@hanaska.com'),
+            'No_Perecibles' => env('PORTAL_ARRIBO_APROBADOR_NO_PERECIBLES', 'wnacimba@hanaska.com'),
+            'Fruver' => env('PORTAL_ARRIBO_APROBADOR_FRUVER', 'wnacimba@hanaska.com'),
+        ],
+        'supervisores' => env('PORTAL_ARRIBO_SUPERVISORES', ''),
+        // Tope de una delegación: es para un día libre o unas vacaciones.
+        'max_dias_delegacion' => (int) env('PORTAL_ARRIBO_MAX_DIAS_DELEGACION', 31),
+    ],
 
     'minutos_atrasado_a_rechazado' => (int) env('PORTAL_MINUTOS_ATRASADO_A_RECHAZADO', 30),
 

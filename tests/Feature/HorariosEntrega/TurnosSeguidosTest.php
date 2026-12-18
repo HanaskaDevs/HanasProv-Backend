@@ -45,7 +45,6 @@ class TurnosSeguidosTest extends TestCase
         config([
             'portal.minutos_atrasado_a_rechazado' => 30,
             'portal.minutos_turnos_seguidos' => 60,
-            'portal.email_aprobacion_arribo' => 'turnos-seguidos@hanaska.test',
         ]);
         $this->empresa = $this->crearEmpresa(['Empresa_BC' => 'tst' . Str::lower(Str::random(8))]);
         $this->guardia = $this->crearUsuarioInterno($this->empresa, 'Guardia');
@@ -198,9 +197,10 @@ class TurnosSeguidosTest extends TestCase
         $this->assertTrue($filas[$segundo->Id_Horario_Entrega_Proveedor]['tiene_solicitud_pendiente']);
 
         $solicitud = SolicitudAprobacionArribo::where('Id_Horario_Entrega_Proveedor', $primero->Id_Horario_Entrega_Proveedor)->firstOrFail();
-        $calidad = $this->crearUsuarioInterno($this->empresa, 'Calidad');
+        // Desde el 18-dic-2026 la resuelve Bodega; Sistemas, de respaldo.
+        $sistemas = $this->crearUsuarioInterno($this->empresa, 'Sistemas');
         Carbon::setTestNow(self::DIA . ' 11:05:00');
-        $this->postJson("/api/horarios-entrega/aprobaciones/{$solicitud->Id_Solicitud_Aprobacion_Arribo}/aprobar", [], $this->cabecerasComo($calidad, $this->empresa))
+        $this->postJson("/api/horarios-entrega/aprobaciones/{$solicitud->Id_Solicitud_Aprobacion_Arribo}/aprobar", [], $this->cabecerasComo($sistemas, $this->empresa))
             ->assertSuccessful();
 
         $this->assertNotNull($this->arribo($primero));

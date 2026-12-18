@@ -23,8 +23,9 @@ use Illuminate\Support\Facades\Route;
  * los pone SincronizarEstadosSighCommand leyendo SIGH (ver
  * HorarioEntregaService).
  *
- * '/aprobaciones' es la bandeja de Calidad para resolver solicitudes de
- * arribo tardío (Rechazado -> pidió aprobación).
+ * '/aprobaciones' es la bandeja para resolver solicitudes de arribo tardío
+ * (Rechazado -> pidió aprobación). Desde el 18-dic-2026 la resuelve Bodega
+ * según la clasificación (ver AprobadoresArriboService).
  */
 Route::prefix('horarios-entrega')
     ->middleware(['auth:sanctum', EmpresaActiva::class])
@@ -43,6 +44,14 @@ Route::prefix('horarios-entrega')
         // Pedidos fuera de planificación de la semana (19-nov-2026), solo lectura.
         Route::get('/fuera-planificacion', [HorarioEntregaController::class, 'fueraPlanificacion']);
         Route::get('/aprobaciones', [HorarioEntregaController::class, 'solicitudesPendientes']);
+        // 18-dic-2026: resueltas de hoy, delegaciones y quién aprueba.
+        Route::get('/aprobaciones/resueltas', [HorarioEntregaController::class, 'solicitudesResueltas']);
+        Route::get('/aprobaciones/delegaciones', [HorarioEntregaController::class, 'delegaciones']);
+        Route::post('/aprobaciones/delegaciones', [HorarioEntregaController::class, 'crearDelegacion']);
+        Route::delete('/aprobaciones/delegaciones/{delegacion}', [HorarioEntregaController::class, 'anularDelegacion'])
+            ->whereNumber('delegacion');
+        Route::get('/aprobaciones/configuracion', [HorarioEntregaController::class, 'configuracionAprobadores']);
+        Route::put('/aprobaciones/configuracion', [HorarioEntregaController::class, 'guardarConfiguracionAprobadores']);
         Route::post('/aprobaciones/{solicitud}/aprobar', [HorarioEntregaController::class, 'aprobarSolicitud']);
         Route::post('/aprobaciones/{solicitud}/rechazar', [HorarioEntregaController::class, 'rechazarSolicitud']);
         // Carga masiva desde Excel (Sistemas). Segmento fijo, antes de {horario}.
