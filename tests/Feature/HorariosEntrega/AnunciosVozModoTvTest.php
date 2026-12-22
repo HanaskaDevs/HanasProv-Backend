@@ -11,16 +11,18 @@ use Tests\TestCase;
  * Lo que habilita los anuncios por voz del Modo TV:
  *
  *  1. /horarios-entrega/hoy?incluir_recibidos=1 devuelve las entregas ya
- *     recibidas (sin el parámetro se siguen ocultando, como siempre). Sin
- *     esto el Modo TV no puede anunciar "ya entregó su pedido": la fila
- *     desaparecía en vez de cambiar de estado.
+ *     recibidas. Sin esto el Modo TV no puede anunciar "ya entregó su
+ *     pedido": la fila desaparecía en vez de cambiar de estado. Sin el
+ *     parámetro (Seguimiento de hoy del Guardia), desde el 22-dic-2026 se
+ *     ocultan las que ya tienen la SALIDA marcada, no las recibidas: un
+ *     recibido sigue a la vista hasta que el Guardia marca su salida.
  *  2. El interruptor global se puede leer desde el Modo TV (cualquier rol
  *     operativo) y solo Sistemas lo puede cambiar.
  */
 class AnunciosVozModoTvTest extends TestCase
 {
-    /** Un horario para HOY, ya marcado como recibido. */
-    private function crearHorarioRecibidoDeHoy(int $idEmpresa, int $idProveedor): HorarioEntregaProveedor
+    /** Un horario para HOY, ya marcado como recibido (y, si se pide, con la salida marcada). */
+    private function crearHorarioRecibidoDeHoy(int $idEmpresa, int $idProveedor, bool $conSalida = false): HorarioEntregaProveedor
     {
         $diaDeHoy = [
             0 => 'Domingo', 1 => 'Lunes', 2 => 'Martes', 3 => 'Miercoles',
@@ -48,17 +50,18 @@ class AnunciosVozModoTvTest extends TestCase
             'Hora_Arribo_Real' => now()->subHours(2),
             'Hora_Recepcion_Real' => now()->subHour(),
             'Hora_Entregado_Real' => now()->subMinutes(10),
+            'Hora_Salida_Real' => $conSalida ? now()->subMinutes(5) : null,
             'Fecha_Creacion' => now(),
         ]);
 
         return $horario;
     }
 
-    public function test_sin_el_parametro_la_entrega_recibida_no_aparece(): void
+    public function test_sin_el_parametro_la_entrega_que_ya_salio_no_aparece(): void
     {
         $empresa = $this->crearEmpresa();
         [, $proveedor] = $this->crearProveedorConUsuario($empresa);
-        $horario = $this->crearHorarioRecibidoDeHoy($empresa->Id_Empresa, $proveedor->Id_Proveedor);
+        $horario = $this->crearHorarioRecibidoDeHoy($empresa->Id_Empresa, $proveedor->Id_Proveedor, conSalida: true);
 
         $sistemas = $this->crearUsuarioInterno($empresa, 'Sistemas');
 
