@@ -10,8 +10,9 @@ use Illuminate\Mail\Mailables\Envelope;
 use Illuminate\Queue\SerializesModels;
 
 /**
- * Recordatorio al proveedor de que su documentación está incompleta, con la
- * lista de los documentos obligatorios que le faltan subir (29-oct-2026, ver
+ * Recordatorio al proveedor de que su registro está incompleto: la ficha, si
+ * no la terminó, y los documentos obligatorios que le faltan (29-oct-2026,
+ * ampliado a la ficha y cada 3 días el 22-dic-2026; ver
  * RecordatorioDocumentacionService).
  *
  * Encolado (ShouldQueue) como todos los correos del portal: el envío SMTP
@@ -22,20 +23,32 @@ class DocumentacionIncompletaMail extends Mailable implements ShouldQueue
     use Queueable, SerializesModels;
 
     /**
-     * @param  list<string>  $faltantes  Nombres de los documentos que faltan.
+     * @param  list<string>  $faltantes  Nombres de los documentos obligatorios que faltan.
      */
     public function __construct(
         public string $nombreProveedor,
         public string $nombreEmpresa,
+        public bool $fichaPendiente,
+        public int $porcentajeFicha,
         public array $faltantes,
-        public int $diasSinNovedad,
+        public int $diasEntreAvisos,
+        public string $urlFicha,
         public string $urlDocumentos,
     ) {
     }
 
     public function envelope(): Envelope
     {
-        return new Envelope(subject: 'Documentación incompleta: le faltan '.count($this->faltantes).' documento(s)');
+        $documentos = count($this->faltantes);
+        $textoDocumentos = $documentos === 1 ? '1 documento' : "{$documentos} documentos";
+
+        $asunto = match (true) {
+            $this->fichaPendiente && $documentos > 0 => "Registro incompleto: le falta la ficha y {$textoDocumentos}",
+            $this->fichaPendiente => 'Registro incompleto: le falta completar la ficha',
+            default => "Documentación incompleta: le ".($documentos === 1 ? 'falta' : 'faltan')." {$textoDocumentos}",
+        };
+
+        return new Envelope(subject: $asunto);
     }
 
     public function content(): Content
@@ -45,8 +58,11 @@ class DocumentacionIncompletaMail extends Mailable implements ShouldQueue
             with: [
                 'nombreProveedor' => $this->nombreProveedor,
                 'nombreEmpresa' => $this->nombreEmpresa,
+                'fichaPendiente' => $this->fichaPendiente,
+                'porcentajeFicha' => $this->porcentajeFicha,
                 'faltantes' => $this->faltantes,
-                'diasSinNovedad' => $this->diasSinNovedad,
+                'diasEntreAvisos' => $this->diasEntreAvisos,
+                'urlFicha' => $this->urlFicha,
                 'urlDocumentos' => $this->urlDocumentos,
             ],
         );

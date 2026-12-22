@@ -133,10 +133,10 @@ Schedule::command(AvisarRecepcionesDelDiaCommand::class)->dailyAt('05:00');
 Schedule::command(AvisarVencimientoDocumentosCommand::class)->dailyAt('07:30');
 Schedule::command(SuspenderProveedoresDocumentacionVencidaCommand::class)->dailyAt('08:30');
 
-// Documentación incompleta (29-oct-2026): al proveedor que subió algo, le
-// faltan obligatorios y lleva 7 días sin subir nada nuevo, un correo con la
-// lista de lo que le falta; se repite cada 7 días mientras siga igual. A las
-// 09:00, en horario de oficina, para que pueda ponerse a cargarlos.
+// Registro incompleto (29-oct-2026, ampliado el 22-dic-2026): desde que el
+// proveedor se registra, cada 3 días un correo con lo que le falta (la ficha
+// y/o los documentos obligatorios) mientras le falte algo. A las 09:00, en
+// horario de oficina, para que pueda ponerse a completarlo.
 Schedule::command(RecordarDocumentacionIncompletaCommand::class)->dailyAt('09:00');
 
 Artisan::command('inspire', function () {

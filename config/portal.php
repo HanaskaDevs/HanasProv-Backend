@@ -228,14 +228,14 @@ return [
     'recepciones_exigen_documentos_desde' => env('RECEPCIONES_EXIGEN_DOCUMENTOS_DESDE', '2027-01-01'),
 
     /*
-    | Recordatorio de documentación incompleta (pedido del usuario,
-    | 29-oct-2026). Si un proveedor empezó a subir sus documentos
-    | obligatorios (al menos uno) pero le faltan otros, y pasan estos días sin
-    | que suba ninguno nuevo, se le manda un correo con la lista de lo que le
-    | falta. Se repite cada esta misma cantidad de días mientras siga igual
-    | (ver RecordatorioDocumentacionService).
+    | Recordatorio de registro incompleto (pedido del usuario, 29-oct-2026;
+    | ampliado el 22-dic-2026). Desde que el proveedor se registra, cada
+    | estos días le llega un correo con lo que le falta: la ficha, si no la
+    | terminó, y los documentos obligatorios sin subir. Deja de llegar cuando
+    | no le falta nada (ver RecordatorioDocumentacionService). Antes del
+    | 22-dic eran 7 días y solo documentos.
     */
-    'dias_recordatorio_documentacion' => (int) env('PORTAL_DIAS_RECORDATORIO_DOCUMENTACION', 7),
+    'dias_recordatorio_documentacion' => (int) env('PORTAL_DIAS_RECORDATORIO_DOCUMENTACION', 3),
 
     'proteccion_datos' => [
         'email' => env('PORTAL_EMAIL_PROTECCION_DATOS', 'protecciondedatos@hanaska.com'),

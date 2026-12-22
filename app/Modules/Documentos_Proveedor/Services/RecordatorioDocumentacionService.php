@@ -2,32 +2,41 @@
 
 namespace App\Modules\Documentos_Proveedor\Services;
 
-use App\Modules\Documentos_Proveedor\Models\DocumentoProveedor;
 use App\Modules\Proveedores\Models\EstadoProveedor;
 use App\Modules\Proveedores\Models\Proveedor;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 
 /**
- * Recordatorio de documentación incompleta (pedido del usuario, 29-oct-2026).
+ * Recordatorio de registro incompleto: ficha y documentos obligatorios.
  *
- * El caso: un proveedor de X documentos obligatorios sube uno solo y se
- * olvida del resto. Si pasan 7 días (config portal.dias_recordatorio_
- * documentacion) sin que suba ningún documento nuevo, se le manda un correo
- * con la lista de los que le faltan.
+ * Historia:
+ *  - 29-oct-2026: nació solo para documentos. Avisaba al que ya había subido
+ *    al menos uno y llevaba 7 días sin subir otro.
+ *  - 22-dic-2026 (pedido del usuario): desde que el proveedor se registra le
+ *    llega un correo cada 3 días (config portal.dias_recordatorio_
+ *    documentacion) con TODO lo que le falta: la ficha, si no la terminó, y
+ *    los documentos obligatorios que no subió. El contenido se calcula en
+ *    cada envío: si termina la ficha, el siguiente correo ya solo le pide
+ *    los documentos. Cuando no le falta nada, deja de llegar.
+ *    Ya no importa si subió algún documento ni cuándo fue la última subida:
+ *    el que nunca empezó es justamente al que más hay que recordarle.
  *
  * A QUIÉN:
  *  - Proveedores activos que NO estén rechazados.
- *  - Que ya hayan subido AL MENOS UN documento: al que no subió ninguno
- *    todavía no se le recuerda nada (es otro caso: nunca empezó).
- *  - Que tengan obligatorios sin subir (mismo criterio de "faltante" que
- *    DocumentoProveedorService::pendientesDeDocumentacion: obligatorio que
- *    le corresponde y del que no hay ningún documento activo).
- *  - Cuyo último documento subido tenga 7 días o más.
+ *  - Con un usuario activo vinculado: es quien puede entrar a completarlo.
+ *  - Con la ficha sin terminar (Porcentaje_Completado_Ficha < 100) o con
+ *    obligatorios sin subir (mismo criterio de "faltante" que
+ *    DocumentoProveedorService::pendientesDeDocumentacion; al proveedor
+ *    internacional no se le exige ninguno).
  *
- * CADA CUÁNTO: una vez, y si sigue igual, otra vez cada 7 días
- * (Proveedor.Fecha_Aviso_Documentacion_Incompleta). Si sube un documento
- * nuevo, el plazo vuelve a contar desde esa subida.
+ * CUÁNDO:
+ *  - El primero, a los 3 días del registro (Proveedor.Fecha_Creacion: el
+ *    "cascarón" de Proveedor se crea al activar la cuenta).
+ *  - Después, cada 3 días desde el último aviso
+ *    (Proveedor.Fecha_Aviso_Documentacion_Incompleta).
+ *  Se cuentan días de calendario: el comando corre una vez al día (09:00),
+ *  así que la hora del registro no corre el aviso al día siguiente.
  */
 class RecordatorioDocumentacionService
 {
@@ -35,74 +44,56 @@ class RecordatorioDocumentacionService
     {
     }
 
-    public function diasSinNovedad(): int
+    public function diasEntreAvisos(): int
     {
-        return max(1, (int) config('portal.dias_recordatorio_documentacion', 7));
+        return max(1, (int) config('portal.dias_recordatorio_documentacion', 3));
     }
 
     /**
      * Proveedores a los que hoy corresponde recordarles, cada uno con lo que
-     * le falta y la fecha de su último documento.
+     * le falta.
      *
-     * @return Collection<int, array{proveedor: Proveedor, faltantes: list<string>, ultimo_documento: Carbon}>
+     * @return Collection<int, array{proveedor: Proveedor, ficha_pendiente: bool, porcentaje_ficha: int, faltantes: list<string>, registrado: Carbon}>
      */
     public function proveedoresParaRecordar(?Carbon $hoy = null): Collection
     {
         $hoy = ($hoy ?? now())->copy()->startOfDay();
-        $dias = $this->diasSinNovedad();
 
-        // Última subida por proveedor, contando también los documentos ya
-        // reemplazados (Activo = 0): reemplazar uno también es una novedad.
-        $ultimaSubida = DocumentoProveedor::query()
-            ->groupBy('Id_Proveedor')
-            ->selectRaw('Id_Proveedor, MAX(Fecha_Creacion) AS ultima')
-            ->pluck('ultima', 'Id_Proveedor');
+        // "Hace N días o más" en días de calendario: todo lo anterior al
+        // comienzo del día siguiente a (hoy - N).
+        $corte = $hoy->copy()->subDays($this->diasEntreAvisos())->addDay();
 
-        $conAlgunoActivo = DocumentoProveedor::where('Activo', 1)
-            ->distinct()
-            ->pluck('Id_Proveedor')
-            ->map(fn ($id) => (int) $id)
-            ->all();
-
-        if ($conAlgunoActivo === []) {
-            return collect();
-        }
-
-        return Proveedor::whereIn('Id_Proveedor', $conAlgunoActivo)
+        return Proveedor::query()
             ->where('Activo', 1)
             ->where('Id_Estado_Proveedor', '!=', EstadoProveedor::RECHAZADO)
             ->whereNotNull('Email')
+            ->where('Email', '!=', '')
+            ->whereNotNull('Fecha_Creacion')
+            ->where('Fecha_Creacion', '<', $corte)
+            ->where(fn ($query) => $query
+                ->whereNull('Fecha_Aviso_Documentacion_Incompleta')
+                ->orWhere('Fecha_Aviso_Documentacion_Incompleta', '<', $corte))
+            ->whereHas('usuarios', fn ($query) => $query
+                ->where('Usuario.Activo', 1)
+                ->where('Usuario_Proveedor.Activo', 1))
             ->with('empresa')
+            ->orderBy('Id_Proveedor')
             ->get()
-            ->map(function (Proveedor $proveedor) use ($ultimaSubida, $hoy, $dias) {
-                $ultima = $ultimaSubida[$proveedor->Id_Proveedor] ?? null;
-
-                if ($ultima === null) {
-                    return null;
-                }
-
-                $ultima = Carbon::parse($ultima);
-
-                if ($ultima->copy()->startOfDay()->diffInDays($hoy, false) < $dias) {
-                    return null;
-                }
-
-                $avisado = $proveedor->Fecha_Aviso_Documentacion_Incompleta;
-
-                if ($avisado && $avisado->copy()->startOfDay()->diffInDays($hoy, false) < $dias) {
-                    return null;
-                }
-
+            ->map(function (Proveedor $proveedor) {
+                $porcentaje = (int) $proveedor->Porcentaje_Completado_Ficha;
+                $fichaPendiente = $porcentaje < 100;
                 $faltantes = $this->documentoService->pendientesDeDocumentacion($proveedor)['faltantes'];
 
-                if ($faltantes === []) {
+                if (! $fichaPendiente && $faltantes === []) {
                     return null;
                 }
 
                 return [
                     'proveedor' => $proveedor,
+                    'ficha_pendiente' => $fichaPendiente,
+                    'porcentaje_ficha' => max(0, min(100, $porcentaje)),
                     'faltantes' => $faltantes,
-                    'ultimo_documento' => $ultima,
+                    'registrado' => $proveedor->Fecha_Creacion,
                 ];
             })
             ->filter()
