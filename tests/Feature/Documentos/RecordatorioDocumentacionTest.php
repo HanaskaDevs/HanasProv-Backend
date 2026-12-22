@@ -80,7 +80,9 @@ class RecordatorioDocumentacionTest extends TestCase
 
     private function filaDe(Proveedor $proveedor): ?array
     {
-        return $this->servicio()->proveedoresParaRecordar()
+        // Solo SU proveedor: recorrer todos los de la base tarda minutos
+        // desde una máquina lejos del servidor de base de datos.
+        return $this->servicio()->proveedoresParaRecordar(null, [(int) $proveedor->Id_Proveedor])
             ->first(fn (array $fila) => (int) $fila['proveedor']->Id_Proveedor === (int) $proveedor->Id_Proveedor);
     }
 
@@ -157,7 +159,7 @@ class RecordatorioDocumentacionTest extends TestCase
         Mail::fake();
         $proveedor = $this->proveedor(dias: 3, porcentajeFicha: 0);
 
-        $this->artisan('documentos:recordar-incompletos')->assertSuccessful();
+        $this->artisan('documentos:recordar-incompletos', ['--proveedor' => [$proveedor->Id_Proveedor]])->assertSuccessful();
 
         Mail::assertQueued(DocumentacionIncompletaMail::class, fn ($mail) => $mail->hasTo($proveedor->Email)
             && $mail->fichaPendiente
@@ -215,7 +217,7 @@ class RecordatorioDocumentacionTest extends TestCase
         Mail::fake();
         $proveedor = $this->proveedor(dias: 6);
 
-        $this->artisan('documentos:recordar-incompletos --simular')->assertSuccessful();
+        $this->artisan('documentos:recordar-incompletos', ['--simular' => true, '--proveedor' => [$proveedor->Id_Proveedor]])->assertSuccessful();
 
         Mail::assertNothingQueued();
         $this->assertNull($proveedor->fresh()->Fecha_Aviso_Documentacion_Incompleta);

@@ -51,11 +51,13 @@ class RecordatorioDocumentacionService
 
     /**
      * Proveedores a los que hoy corresponde recordarles, cada uno con lo que
-     * le falta.
+     * le falta. $soloProveedores limita la búsqueda a esos Id_Proveedor
+     * (opción --proveedor del comando y pruebas); null = todos.
      *
+     * @param  list<int>|null  $soloProveedores
      * @return Collection<int, array{proveedor: Proveedor, ficha_pendiente: bool, porcentaje_ficha: int, faltantes: list<string>, registrado: Carbon}>
      */
-    public function proveedoresParaRecordar(?Carbon $hoy = null): Collection
+    public function proveedoresParaRecordar(?Carbon $hoy = null, ?array $soloProveedores = null): Collection
     {
         $hoy = ($hoy ?? now())->copy()->startOfDay();
 
@@ -64,6 +66,7 @@ class RecordatorioDocumentacionService
         $corte = $hoy->copy()->subDays($this->diasEntreAvisos())->addDay();
 
         return Proveedor::query()
+            ->when($soloProveedores !== null, fn ($query) => $query->whereIn('Id_Proveedor', $soloProveedores))
             ->where('Activo', 1)
             ->where('Id_Estado_Proveedor', '!=', EstadoProveedor::RECHAZADO)
             ->whereNotNull('Email')

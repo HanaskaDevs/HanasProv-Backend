@@ -22,10 +22,13 @@ use Illuminate\Support\Facades\Mail;
  * --simular: solo lista a quién le saldría el correo y qué le falta; no manda
  * nada ni marca a nadie como avisado. Para probarlo contra una base con datos
  * reales sin escribirle a nadie.
+ *
+ * --proveedor=ID (se puede repetir): solo esos proveedores, con las mismas
+ * reglas de plazo. Para simularle o mandarle el recordatorio a uno solo.
  */
 class RecordarDocumentacionIncompletaCommand extends Command
 {
-    protected $signature = 'documentos:recordar-incompletos {--simular : Solo listar, sin enviar ni marcar}';
+    protected $signature = 'documentos:recordar-incompletos {--simular : Solo listar, sin enviar ni marcar} {--proveedor=* : Solo estos Id_Proveedor}';
 
     protected $description = 'Cada 3 días desde el registro, avisa al proveedor qué le falta: la ficha y/o documentos obligatorios.';
 
@@ -37,7 +40,11 @@ class RecordarDocumentacionIncompletaCommand extends Command
     public function handle(): int
     {
         $simular = (bool) $this->option('simular');
-        $pendientes = $this->servicio->proveedoresParaRecordar();
+        $soloProveedores = array_values(array_filter(
+            array_map('intval', (array) $this->option('proveedor')),
+            fn (int $id) => $id > 0,
+        ));
+        $pendientes = $this->servicio->proveedoresParaRecordar(null, $soloProveedores === [] ? null : $soloProveedores);
 
         if ($pendientes->isEmpty()) {
             $this->info('No hay proveedores a los que recordarles su registro hoy.');
