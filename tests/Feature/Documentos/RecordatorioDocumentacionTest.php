@@ -38,11 +38,15 @@ class RecordatorioDocumentacionTest extends TestCase
             ...$extra,
         ]);
 
-        $this->assertGreaterThan(
-            1,
-            $this->obligatorios($proveedor)->count(),
-            'Hacen falta al menos 2 obligatorios para que subir uno deje la documentación incompleta.'
-        );
+        // Al internacional no se le exige ningún documento: la condición solo
+        // vale para el nacional.
+        if (! $proveedor->Es_Internacional) {
+            $this->assertGreaterThan(
+                1,
+                $this->obligatorios($proveedor)->count(),
+                'Hacen falta al menos 2 obligatorios para que subir uno deje la documentación incompleta.'
+            );
+        }
 
         return $proveedor;
     }
@@ -151,7 +155,19 @@ class RecordatorioDocumentacionTest extends TestCase
     {
         $proveedor = $this->proveedor(dias: 5, porcentajeFicha: 100, extra: ['Es_Internacional' => true]);
 
+        $this->assertCount(0, $this->obligatorios($proveedor));
         $this->assertNull($this->filaDe($proveedor));
+    }
+
+    public function test_al_internacional_con_la_ficha_sin_terminar_solo_le_pide_la_ficha(): void
+    {
+        $proveedor = $this->proveedor(dias: 5, porcentajeFicha: 33, extra: ['Es_Internacional' => true]);
+
+        $fila = $this->filaDe($proveedor);
+
+        $this->assertNotNull($fila);
+        $this->assertTrue($fila['ficha_pendiente']);
+        $this->assertSame([], $fila['faltantes']);
     }
 
     public function test_el_comando_manda_el_correo_y_repite_a_los_tres_dias(): void
