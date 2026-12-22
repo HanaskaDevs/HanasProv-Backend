@@ -482,6 +482,9 @@ class HorarioEntregaService
                     'hora_arribo_real' => $estadoDiario?->Hora_Arribo_Real?->format('H:i'),
                     'hora_recepcion_real' => $estadoDiario?->Hora_Recepcion_Real?->format('H:i'),
                     'hora_recibido_real' => $estadoDiario?->Hora_Entregado_Real?->format('H:i'),
+                    // Salida marcada por el Guardia (22-dic-2026); null si
+                    // todavía no se fue o nadie la marcó.
+                    'hora_salida_real' => $estadoDiario?->Hora_Salida_Real?->format('H:i'),
                     // Pedido explícito del usuario: mostrar en la pantalla
                     // de seguimiento con qué documento de SIGH se hizo el
                     // match automático (para poder ubicarlo del lado de
@@ -491,7 +494,14 @@ class HorarioEntregaService
                     'tiene_solicitud_pendiente' => collect($bloque['ids'])->contains(fn (int $i) => $idsConSolicitudPendiente->has($i)),
                 ];
             })
-            ->filter(fn (array $fila) => $incluirRecibidos || $fila['estado'] !== self::ESTADO_RECIBIDO)
+            // Seguimiento de hoy (sin $incluirRecibidos): desde el 22-dic-2026
+            // el proveedor sale de la lista cuando el Guardia marca su SALIDA,
+            // no cuando bodega lo recibe. Un Recibido sin salida sigue a la
+            // vista (el camión todavía está adentro y hay que marcarle la
+            // salida); uno que ya salió no, esté o no recibido. Antes se
+            // ocultaban todos los Recibido. El Modo TV pide los recibidos y
+            // no cambia.
+            ->filter(fn (array $fila) => $incluirRecibidos || $fila['hora_salida_real'] === null)
             // El Modo TV muestra solo a quien tiene algo que entregar: un
             // proveedor sin orden hoy no va ni a "Programados" ni a "No llegaron".
             ->filter(fn (array $fila) => ! $soloConPedidosRecientes || $fila['estado'] !== self::ESTADO_SIN_PEDIDO)
@@ -649,6 +659,7 @@ class HorarioEntregaService
             'hora_arribo_real' => $estadoDiario->Hora_Arribo_Real?->format('H:i'),
             'hora_recepcion_real' => $estadoDiario->Hora_Recepcion_Real?->format('H:i'),
             'hora_recibido_real' => $estadoDiario->Hora_Entregado_Real?->format('H:i'),
+            'hora_salida_real' => $estadoDiario->Hora_Salida_Real?->format('H:i'),
             'nro_documento_bc' => $estadoDiario->Nro_Documento_Bc,
         ];
     }
@@ -907,6 +918,122 @@ class HorarioEntregaService
         $this->notificarSolicitudAprobacion($horario, $usuario, $solicitud, $bloque['horas'] ?? []);
 
         return $solicitud;
+    }
+
+    // ------------------------------------------------------------------
+    // Marcar salida (22-dic-2026)
+    // ------------------------------------------------------------------
+
+    /**
+     * El Guardia (o Calidad/Sistemas, los mismos que marcan el arribo) marca
+     * que el proveedor se fue (22-dic-2026, pedido del usuario: "que el
+     * guardia también marque la salida de los proveedores"). Hasta ese día
+     * solo existía la salida PROGRAMADA del calendario.
+     *
+     * Reglas (diseño aprobado por el usuario el 22-dic-2026):
+     *  - Solo con el arribo registrado (marcado por el Guardia o aprobado):
+     *    sin llegada no hay salida. Sí puede ser antes de Recibido: bodega a
+     *    veces cierra la orden en el sistema cuando el camión ya se fue.
+     *  - Turnos seguidos: un camión, una salida. Queda en todos los turnos
+     *    del bloque que tengan arribo, igual que el arribo.
+     *  - La hora es la del momento: nadie la escribe a mano. Si se marcó
+     *    mal, se deshace el mismo día (deshacerSalida) y se vuelve a marcar.
+     *  - Sin avisos por correo.
+     */
+    public function marcarSalida(Usuario $usuario, int $idEmpresa, int $idHorario): array
+    {
+        $this->verificarAccesoCambiarEstado($usuario, $idEmpresa);
+        $horario = HorarioEntregaProveedor::findOrFail($idHorario);
+        $this->verificarPertenece($idEmpresa, $horario);
+
+        $hoy = now();
+        $estadoDiario = $this->estadoDiarioDeHoy($horario, $hoy);
+
+        if (! $estadoDiario?->Hora_Arribo_Real) {
+            throw ValidationException::withMessages([
+                'horario' => ['Este proveedor todavía no tiene el arribo registrado hoy: primero se marca la llegada.'],
+            ]);
+        }
+
+        if ($estadoDiario->Hora_Salida_Real) {
+            throw ValidationException::withMessages([
+                'horario' => ['La salida de este proveedor ya se marcó hoy, a las ' . $estadoDiario->Hora_Salida_Real->format('H:i') . '.'],
+            ]);
+        }
+
+        // Un UPDATE con la condición "sin salida todavía": si dos personas
+        // aprietan a la vez, la segunda no pisa la hora de la primera.
+        // Texto ISO con T: SQL Server lo lee igual con DATEFORMAT dmy (ver BaseModel).
+        $marcadas = HorarioEntregaEstadoDiario::whereIn('Id_Horario_Entrega_Proveedor', TurnosSeguidos::bloqueDe($horario, $hoy)['ids'])
+            ->whereDate('Fecha', $hoy->toDateString())
+            ->whereNotNull('Hora_Arribo_Real')
+            ->whereNull('Hora_Salida_Real')
+            ->update([
+                'Hora_Salida_Real' => $hoy->format('Y-m-d\TH:i:s'),
+                'Marcado_Salida_Por' => $usuario->Id_Usuario,
+                'Fecha_Modificacion' => $hoy->format('Y-m-d\TH:i:s'),
+            ]);
+
+        $estadoDiario = $estadoDiario->fresh();
+
+        if ($marcadas === 0) {
+            throw ValidationException::withMessages([
+                'horario' => ['La salida de este proveedor ya se marcó hoy' . ($estadoDiario?->Hora_Salida_Real ? ', a las ' . $estadoDiario->Hora_Salida_Real->format('H:i') : '') . '.'],
+            ]);
+        }
+
+        return $this->serializarEstadoDiario($horario, $estadoDiario, $hoy);
+    }
+
+    /**
+     * Deshace una salida marcada por error (22-dic-2026): solo la de HOY, en
+     * todos los turnos del bloque. Después se vuelve a marcar con la hora
+     * del momento. Los días pasados no se tocan: son historia.
+     */
+    public function deshacerSalida(Usuario $usuario, int $idEmpresa, int $idHorario): array
+    {
+        $this->verificarAccesoCambiarEstado($usuario, $idEmpresa);
+        $horario = HorarioEntregaProveedor::findOrFail($idHorario);
+        $this->verificarPertenece($idEmpresa, $horario);
+
+        $hoy = now();
+        $estadoDiario = $this->estadoDiarioDeHoy($horario, $hoy);
+
+        if (! $estadoDiario?->Hora_Salida_Real) {
+            throw ValidationException::withMessages([
+                'horario' => ['Este proveedor no tiene la salida marcada hoy.'],
+            ]);
+        }
+
+        $horaAnterior = $estadoDiario->Hora_Salida_Real->format('H:i:s');
+        $marcadaPor = $estadoDiario->Marcado_Salida_Por;
+
+        HorarioEntregaEstadoDiario::whereIn('Id_Horario_Entrega_Proveedor', TurnosSeguidos::bloqueDe($horario, $hoy)['ids'])
+            ->whereDate('Fecha', $hoy->toDateString())
+            ->whereNotNull('Hora_Salida_Real')
+            ->update([
+                'Hora_Salida_Real' => null,
+                'Marcado_Salida_Por' => null,
+                'Fecha_Modificacion' => $hoy->format('Y-m-d\TH:i:s'),
+            ]);
+
+        // La tabla no guarda quién deshizo: queda en el log por si hace falta
+        // reconstruir qué pasó.
+        Log::info('Salida de proveedor deshecha', [
+            'id_horario_entrega_proveedor' => $horario->Id_Horario_Entrega_Proveedor,
+            'hora_salida_anterior' => $horaAnterior,
+            'marcada_por' => $marcadaPor,
+            'deshecha_por' => $usuario->Id_Usuario,
+        ]);
+
+        return $this->serializarEstadoDiario($horario, $estadoDiario->fresh(), $hoy);
+    }
+
+    private function estadoDiarioDeHoy(HorarioEntregaProveedor $horario, Carbon $hoy): ?HorarioEntregaEstadoDiario
+    {
+        return HorarioEntregaEstadoDiario::where('Id_Horario_Entrega_Proveedor', $horario->Id_Horario_Entrega_Proveedor)
+            ->whereDate('Fecha', $hoy->toDateString())
+            ->first();
     }
 
     /**

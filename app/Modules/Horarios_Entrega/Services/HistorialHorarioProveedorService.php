@@ -46,6 +46,10 @@ use Illuminate\Support\Facades\DB;
  * no se consulta SIGH acá. Min_Espera negativa = el Guardia marcó la llegada
  * cuando ya estaban recibiendo.
  *
+ * SALIDA (22-dic-2026): Hora_Salida es la marca del Guardia
+ * (Hora_Salida_Real) y Tiempo_En_Planta va de la llegada a esa salida. Antes
+ * de ese día no se registraba: las filas viejas quedan en NULL.
+ *
  * TRES MODOS:
  *  - MODO_HOY: el día en curso, completo. Agrega las citas nuevas, actualiza
  *    todo (también la foto del calendario) y quita las que dejaron de
@@ -104,7 +108,7 @@ class HistorialHorarioProveedorService
     private const CAMPOS_MOVIMIENTO = [
         'Hora_Arribo', 'Min_Atraso', 'Llego', 'Puntualidad', 'Estado', 'Aprobacion',
         'Hora_Recepcion', 'Hora_Recibido', 'Min_Espera', 'Min_Descarga', 'Tiempo_Recepcion',
-        'Tiempo_En_Bodega',
+        'Tiempo_En_Bodega', 'Hora_Salida', 'Tiempo_En_Planta',
     ];
 
     /**
@@ -352,6 +356,9 @@ class HistorialHorarioProveedorService
         $arribo = $estado?->Hora_Arribo_Real ?? $solicitud?->Fecha_Solicitud;
         $recepcion = $estado?->Hora_Recepcion_Real;
         $recibido = $estado?->Hora_Entregado_Real;
+        // Salida marcada por el Guardia (22-dic-2026). Solo existe si hubo
+        // arribo marcado o aprobado (HorarioEntregaService::marcarSalida).
+        $salidaReal = $estado?->Hora_Salida_Real;
 
         $segundosAtraso = $arribo ? (int) $inicioBloque->diffInSeconds($arribo, false) : null;
 
@@ -405,6 +412,11 @@ class HistorialHorarioProveedorService
             // muchas veces eso se hace al final, con todo ya descargado.
             'Tiempo_En_Bodega' => $this->duracion($arribo, $recibido),
             'Fuera_Planificacion' => $horario->esFueraDePlanificacion() ? 1 : 0,
+            // Salida real y "Tiempo en planta" (22-dic-2026): de la llegada a
+            // la salida que marca el Guardia. Distinto de Tiempo_En_Bodega,
+            // que termina en el cierre de la orden.
+            'Hora_Salida' => $salidaReal?->format('H:i:s'),
+            'Tiempo_En_Planta' => $this->duracion($arribo, $salidaReal),
         ];
     }
 

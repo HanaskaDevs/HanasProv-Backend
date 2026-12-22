@@ -63,6 +63,12 @@ use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
  *    NONNOS del 24-nov). Así estaban 172 de los 184 "No llegó" del 11 al
  *    24-nov; solo 12 no entregaron nada. La tolerancia NO se toca.
  * Las que se aprobaron ya tienen fila en Estado_Diario y salen como siempre.
+ *
+ * LA SALIDA (22-dic-2026, pedido del usuario): `Hora_Salida_Real` la marca el
+ * Guardia cuando el camión se va. Con ella salen la hora de salida real y el
+ * "Tiempo en planta" (llegada -> salida). Antes de ese día no se registraba,
+ * así que "Sin salida" solo cuenta desde el primer día con alguna salida
+ * marcada en la empresa (ver primerDiaConSalidas).
  */
 class HistorialEntregasService
 {
@@ -138,12 +144,17 @@ class HistorialEntregasService
             ->sortByDesc('fecha')
             ->values();
 
+        $salidasDesde = $this->primerDiaConSalidas($idEmpresa);
+
         return [
             'desde' => $desde->toDateString(),
             'hasta' => $hasta->toDateString(),
             'max_dias' => self::MAX_DIAS,
+            // Primer día con una salida marcada en la empresa (22-dic-2026);
+            // null si todavía no hay ninguna.
+            'salidas_desde' => $salidasDesde,
             'entregas' => $entregas,
-            'por_proveedor' => $this->resumenPorProveedor($entregas),
+            'por_proveedor' => $this->resumenPorProveedor($entregas, $salidasDesde),
         ];
     }
 
@@ -209,8 +220,7 @@ class HistorialEntregasService
             // redondee a 11).
             'puntual' => ($programada && $arribo) ? HorarioEntregaProveedor::llegaPuntual($programada->diffInSeconds($arribo, false)) : null,
             // Salida PROGRAMADA del calendario (la misma que muestra el
-            // Modo TV). El portal no registra la hora real en que se va el
-            // camión: nadie la marca.
+            // Modo TV). La real va aparte, en hora_salida_real.
             'hora_salida' => $horario->Hora_Salida ? substr((string) $horario->Hora_Salida, 0, 5) : null,
             // Recepción = primer producto escaneado en WMS; recibido =
             // cierre de la recepción en SIGH (ver la cabecera). Si lo marcó
@@ -235,6 +245,10 @@ class HistorialEntregasService
             // primer producto registrado, que muchas veces se registra al
             // final (estudios del 04 y 08-dic).
             'segundos_en_bodega' => $this->segundosEntre($arribo, $estado->Hora_Entregado_Real),
+            // Salida real, marcada por el Guardia (22-dic-2026), y tiempo en
+            // planta: de la llegada a la salida.
+            'hora_salida_real' => $estado->Hora_Salida_Real?->format('H:i'),
+            'segundos_en_planta' => $this->segundosEntre($arribo, $estado->Hora_Salida_Real),
             'nro_documento_bc' => $estado->Nro_Documento_Bc,
             'estado_final' => $this->estadoFinal($estado),
             'aprobacion' => null,
@@ -333,6 +347,9 @@ class HistorialEntregasService
             'minutos_espera' => null,
             'segundos_recepcion' => null,
             'segundos_en_bodega' => null,
+            // Sin arribo registrado no se puede marcar la salida.
+            'hora_salida_real' => null,
+            'segundos_en_planta' => null,
             'nro_documento_bc' => null,
             'estado_final' => $llegoAtrasado ? self::RECHAZADO_ATRASADO : self::RECHAZADO_NO_LLEGO,
             // Pendiente / Rechazada: en qué quedó la solicitud de arribo tardío.
@@ -398,6 +415,43 @@ class HistorialEntregasService
     }
 
     /**
+     * Primer día ('Y-m-d') con alguna salida marcada en la empresa
+     * (22-dic-2026). Antes de ese día la salida no existía en el portal: las
+     * entregas viejas no cuentan como "sin salida".
+     */
+    protected function primerDiaConSalidas(int $idEmpresa): ?string
+    {
+        $fecha = HorarioEntregaEstadoDiario::query()
+            ->whereNotNull('Hora_Salida_Real')
+            ->whereHas('horario', fn ($q) => $q->where('Id_Empresa', $idEmpresa))
+            ->min('Fecha');
+
+        return $fecha ? substr((string) $fecha, 0, 10) : null;
+    }
+
+    /**
+     * Entregas que llegaron (arribo registrado) y se fueron sin que nadie
+     * marcara la salida (22-dic-2026). Solo días cerrados desde el primero
+     * con salidas: hoy el camión puede seguir adentro. null si todavía no se
+     * marcó ninguna salida en la empresa.
+     *
+     * @param  Collection<int, array<string, mixed>>  $entregas
+     */
+    protected function sinSalidaMarcada(Collection $entregas, ?string $salidasDesde, string $hoy): ?int
+    {
+        if ($salidasDesde === null) {
+            return null;
+        }
+
+        return $entregas
+            ->filter(fn (array $e) => in_array($e['estado_final'], ['Arribo', 'En_Recepcion', 'Recibido'], true)
+                && $e['hora_salida_real'] === null
+                && $e['fecha'] >= $salidasDesde
+                && $e['fecha'] < $hoy)
+            ->count();
+    }
+
+    /**
      * Resumen por proveedor: es lo que contesta "¿quién se demora?".
      *
      * `a_tiempo` cuenta las entregas que llegaron antes, a la hora o hasta
@@ -406,12 +460,14 @@ class HistorialEntregasService
      * a qué hora llegó-, pero sí se cuentan aparte para que se vea cuántas
      * veces no quedó registro.
      */
-    protected function resumenPorProveedor(Collection $entregas): Collection
+    protected function resumenPorProveedor(Collection $entregas, ?string $salidasDesde = null): Collection
     {
+        $hoy = Carbon::now()->toDateString();
+
         return $entregas
             ->filter(fn (array $e) => $e['id_proveedor'] !== null)
             ->groupBy('id_proveedor')
-            ->map(function (Collection $delProveedor) {
+            ->map(function (Collection $delProveedor) use ($salidasDesde, $hoy) {
                 $conArribo = $delProveedor->filter(fn (array $e) => $e['minutos_atraso'] !== null);
                 $atrasos = $conArribo->pluck('minutos_atraso');
 
@@ -445,6 +501,11 @@ class HistorialEntregasService
                     'en_bodega_promedio' => ($enBodega = $delProveedor->pluck('segundos_en_bodega')->filter(fn ($s) => $s !== null))->isEmpty()
                         ? null
                         : (int) round($enBodega->avg() / 60),
+                    // Promedio del tiempo en planta (llegada -> salida), en minutos (22-dic-2026).
+                    'en_planta_promedio' => ($enPlanta = $delProveedor->pluck('segundos_en_planta')->filter(fn ($s) => $s !== null))->isEmpty()
+                        ? null
+                        : (int) round($enPlanta->avg() / 60),
+                    'sin_salida_marcada' => $this->sinSalidaMarcada($delProveedor, $salidasDesde, $hoy),
                 ];
             })
             ->sortByDesc(fn (array $p) => $p['atraso_promedio'] ?? -9999)

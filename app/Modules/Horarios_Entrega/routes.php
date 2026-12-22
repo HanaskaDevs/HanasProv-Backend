@@ -61,6 +61,11 @@ Route::prefix('horarios-entrega')
         Route::delete('/{horario}', [HorarioEntregaController::class, 'destroy']);
         Route::get('/{horario}/pedidos-del-dia', [HorarioEntregaController::class, 'pedidosDelDia']);
         Route::post('/{horario}/marcar-arribo', [HorarioEntregaController::class, 'marcarArribo']);
+        // Salida del proveedor (22-dic-2026): marcar y deshacer la de hoy.
+        Route::post('/{horario}/marcar-salida', [HorarioEntregaController::class, 'marcarSalida'])
+            ->whereNumber('horario');
+        Route::post('/{horario}/deshacer-salida', [HorarioEntregaController::class, 'deshacerSalida'])
+            ->whereNumber('horario');
         Route::post('/{horario}/solicitar-aprobacion', [HorarioEntregaController::class, 'solicitarAprobacion']);
     });
 

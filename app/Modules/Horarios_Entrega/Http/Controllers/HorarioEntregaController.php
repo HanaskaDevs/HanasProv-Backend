@@ -198,6 +198,26 @@ class HorarioEntregaController extends Controller
         );
     }
 
+    /**
+     * El Guardia marca la salida del proveedor (22-dic-2026). Recibe el id
+     * como número y el service lo busca: sin binding implícito, así un id
+     * inexistente sin sesión da 401 y no 404.
+     */
+    public function marcarSalida(Request $request, int $horario): JsonResponse
+    {
+        return response()->json(
+            $this->servicio->marcarSalida($request->user(), $this->idEmpresa($request), $horario)
+        );
+    }
+
+    /** Deshace la salida de hoy marcada por error (22-dic-2026). */
+    public function deshacerSalida(Request $request, int $horario): JsonResponse
+    {
+        return response()->json(
+            $this->servicio->deshacerSalida($request->user(), $this->idEmpresa($request), $horario)
+        );
+    }
+
     /** El Guardia pide aprobación de un arribo tardío (horario Rechazado). */
     public function solicitarAprobacion(Request $request, HorarioEntregaProveedor $horario): JsonResponse
     {
