@@ -4,7 +4,6 @@ namespace Tests\Feature\Configuraciones;
 
 use App\Modules\Configuraciones\Models\BannerInformativo;
 use App\Modules\Configuraciones\Models\Configuracion;
-use App\Modules\Auth\Models\UsuarioEmpresa;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
@@ -112,24 +111,20 @@ class NoticiasTest extends TestCase
 
         [$proveedor] = $this->crearProveedorConUsuario($empresa);
         $this->getJson('/api/noticias', $this->cabecerasComo($proveedor, $empresa))->assertOk();
-
-        $this->getJson('/api/noticias')->assertUnauthorized();
     }
 
-    public function test_un_guardia_con_otro_rol_si_la_ve(): void
+    /*
+     * Va en una prueba aparte (28-dic): dentro de una misma prueba el guard
+     * de Laravel recuerda al último usuario autenticado y la petición sin
+     * token respondía 200, aunque en el servidor real da 401.
+     *
+     * Se quitó la prueba "un Guardia con otro rol sí la ve": Usuario_Empresa
+     * tiene UNIQUE (Id_Usuario, Id_Empresa), así que un usuario tiene un solo
+     * rol por empresa y ese caso no puede darse.
+     */
+    public function test_sin_sesion_no_entra(): void
     {
-        $empresa = $this->crearEmpresa();
-        $usuario = $this->crearUsuarioInterno($empresa, 'Guardia');
-
-        UsuarioEmpresa::create([
-            'Id_Usuario' => $usuario->Id_Usuario,
-            'Id_Empresa' => $empresa->Id_Empresa,
-            'Id_Rol' => $this->idRol('Calidad'),
-            'Activo' => true,
-            'Fecha_Creacion' => now(),
-        ]);
-
-        $this->getJson('/api/noticias', $this->cabecerasComo($usuario, $empresa))->assertOk();
+        $this->getJson('/api/noticias')->assertUnauthorized();
     }
 
     public function test_el_titular_propio_de_la_nota_manda_sobre_el_del_aviso(): void
