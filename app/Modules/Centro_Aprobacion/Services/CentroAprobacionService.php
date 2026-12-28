@@ -110,6 +110,7 @@ class CentroAprobacionService
         $turnos = ['revision' => 0, 'compras' => 0, 'proveedor' => 0];
         $colas = ['fichas' => 0, 'documentos' => 0, 'documentos_sin_registrar' => 0, 'productos' => 0, 'productos_compras' => 0];
         $porAprobar = [];
+        $yaAprobados = [];
         $alcanzables = 0;
         $revisionesMinimas = 0;
         $conPedidos = 0;
@@ -146,6 +147,14 @@ class CentroAprobacionService
             $colas['productos'] += $fila['conteos']['productos_en_calidad'];
             $colas['productos_compras'] += $fila['conteos']['productos_en_compras'];
 
+            // Filtro "Aprobados" de la pestaña Proveedores (28-dic-2026, pedido
+            // del usuario): van aparte para no mezclarse con los por aprobar ni
+            // con sus conteos. Pueden tener trabajo (un documento renovado).
+            if ($aprobado) {
+                $yaAprobados[] = $fila;
+                continue;
+            }
+
             // La lista de "por aprobar" es solo de aspirantes: al suspendido
             // o al rechazado no lo destraba una revisión.
             if ((int) $p->Id_Estado_Proveedor !== EstadoProveedor::ASPIRANTE) {
@@ -165,6 +174,13 @@ class CentroAprobacionService
         }
 
         usort($porAprobar, [$this, 'compararPrioridad']);
+        // Aprobados: primero los que tienen algo esperando revisión (el más
+        // antiguo primero), después el resto por nombre.
+        usort($yaAprobados, fn (array $a, array $b) => [
+            $a['dias_espera'] === null ? 1 : 0, -($a['dias_espera'] ?? 0), $a['proveedor'],
+        ] <=> [
+            $b['dias_espera'] === null ? 1 : 0, -($b['dias_espera'] ?? 0), $b['proveedor'],
+        ]);
 
         return [
             'permisos' => $permisos,
@@ -193,6 +209,7 @@ class CentroAprobacionService
                 'ritmo' => $this->ritmo($idEmpresaActiva, $ahora, $colas),
             ],
             'proveedores' => $porAprobar,
+            'proveedores_ya_aprobados' => $yaAprobados,
         ];
     }
 

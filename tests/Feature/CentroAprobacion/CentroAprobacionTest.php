@@ -279,7 +279,10 @@ class CentroAprobacionTest extends TestCase
             ->assertOk()
             ->assertJsonPath('resumen.aprobados', 1)
             ->assertJsonPath('resumen.por_aprobar', 0)
-            ->assertJsonCount(0, 'proveedores');
+            ->assertJsonCount(0, 'proveedores')
+            // Y pasa al filtro "Aprobados" (28-dic-2026).
+            ->assertJsonCount(1, 'proveedores_ya_aprobados')
+            ->assertJsonPath('proveedores_ya_aprobados.0.id_proveedor', $proveedor->Id_Proveedor);
     }
 
     public function test_el_proveedor_de_solo_servicios_no_necesita_producto(): void
