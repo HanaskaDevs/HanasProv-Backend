@@ -83,6 +83,10 @@ class AprobacionAutomaticaTest extends TestCase
 
         $documento = $this->documentoDe($proveedor, $admin->Id_Usuario);
         $producto = $this->productoDe($proveedor);
+        // Sus demás obligatorios ya aprobados: acá se mira el orden de las
+        // tres condiciones, no la lista de documentos (ver la prueba de los
+        // obligatorios faltantes más abajo).
+        $this->cargarObligatoriosAprobados($proveedor);
 
         $servicio = app(CalificacionProveedorService::class);
 
@@ -122,6 +126,7 @@ class AprobacionAutomaticaTest extends TestCase
 
         $documento = $this->documentoDe($proveedor, $admin->Id_Usuario);
         $producto = $this->productoDe($proveedor);
+        $this->cargarObligatoriosAprobados($proveedor);
 
         $servicio = app(CalificacionProveedorService::class);
         $servicio->calificarFichaGeneral($admin, $empresa->Id_Empresa, $proveedor->Id_Proveedor, aprobado: true);
@@ -159,6 +164,7 @@ class AprobacionAutomaticaTest extends TestCase
 
         $documento = $this->documentoDe($proveedor, $admin->Id_Usuario);
         $producto = $this->productoDe($proveedor);
+        $this->cargarObligatoriosAprobados($proveedor);
 
         $servicio = app(CalificacionProveedorService::class);
         $servicio->calificarFichaGeneral(
@@ -174,6 +180,50 @@ class AprobacionAutomaticaTest extends TestCase
         $final = $proveedor->fresh(['calificacionesCampos']);
         $this->assertSame('Rechazado', $final->estadoGeneralCalificacionFicha());
         $this->assertSame(EstadoProveedor::ASPIRANTE, (int) $final->Id_Estado_Proveedor);
+    }
+
+    /**
+     * Caso MUNDO GRAFIC (28-dic-2026): proveedor de solo Servicio (no se le
+     * exige producto) con la ficha aprobada y lo que cargó aprobado, pero sin
+     * todos sus documentos obligatorios. Antes quedaba aprobado; ahora espera
+     * a tenerlos todos, y recién ahí se aprueba (sin producto).
+     */
+    public function test_sin_todos_los_obligatorios_no_se_aprueba_aunque_sea_de_servicios(): void
+    {
+        Notification::fake();
+
+        $empresa = $this->crearEmpresa();
+        $admin = $this->crearUsuarioInterno($empresa, 'Admin');
+        [, $proveedor] = $this->crearProveedorConUsuario($empresa);
+
+        $idServicio = \App\Modules\Proveedores\Models\ClaseProveedor::where('Nombre_Clase', 'Servicio')->value('Id_Clase_Proveedor');
+        $proveedor->clases()->attach($idServicio, ['Activo' => 1]);
+
+        $documento = $this->documentoDe($proveedor, $admin->Id_Usuario);
+        $servicio = app(CalificacionProveedorService::class);
+        $servicio->calificarFichaGeneral($admin, $empresa->Id_Empresa, $proveedor->Id_Proveedor, aprobado: true);
+        $servicio->calificarDocumento($admin, $empresa->Id_Empresa, $documento->Id_Documento_Proveedor, aprobado: true, observacion: null);
+
+        $diagnostico = $servicio->diagnosticarCondicionesAprobado($proveedor->fresh());
+        $this->assertNotSame([], $diagnostico['documentos_obligatorios_faltantes'], 'El catálogo debería tener más obligatorios que uno.');
+        $this->assertFalse($diagnostico['documentacion_aprobada']);
+        $this->assertSame(
+            EstadoProveedor::ASPIRANTE,
+            (int) $proveedor->fresh()->Id_Estado_Proveedor,
+            'Con obligatorios sin cargar no debería aprobarse.'
+        );
+        Notification::assertNotSentTo(new AnonymousNotifiable(), ProveedorAprobadoNotification::class);
+
+        // Carga y le aprueban el resto -> se aprueba, sin producto.
+        $this->cargarObligatoriosAprobados($proveedor);
+        $otro = DocumentoProveedor::where('Id_Proveedor', $proveedor->Id_Proveedor)
+            ->where('Id_Documento_Proveedor', '<>', $documento->Id_Documento_Proveedor)
+            ->firstOrFail();
+        $otro->forceFill(['Estado_Calificacion' => null, 'Calificado_Por' => null, 'Fecha_Calificacion' => null])->save();
+        $servicio->calificarDocumento($admin, $empresa->Id_Empresa, $otro->Id_Documento_Proveedor, aprobado: true, observacion: null);
+
+        $this->assertSame(EstadoProveedor::APROBADO, (int) $proveedor->fresh()->Id_Estado_Proveedor);
+        Notification::assertSentOnDemand(ProveedorAprobadoNotification::class);
     }
 
     /** Un rol sin permiso no puede calificar, aunque tenga acceso a la empresa. */

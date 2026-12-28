@@ -114,6 +114,9 @@ class VigenciaYReactivacionTest extends TestCase
         $proveedor->forceFill(['Id_Estado_Proveedor' => EstadoProveedor::SUSPENDIDO])->save();
 
         $vencido = $this->documento($proveedor, now()->subDays(60)->toDateString(), $usuarioProveedor->Id_Usuario);
+        // Sus demás obligatorios, vigentes y aprobados (28-dic-2026: la
+        // aprobación exige todos los obligatorios).
+        $this->cargarObligatoriosAprobados($proveedor);
 
         $servicio = app(\App\Modules\Proveedores\Services\CalificacionProveedorService::class);
 

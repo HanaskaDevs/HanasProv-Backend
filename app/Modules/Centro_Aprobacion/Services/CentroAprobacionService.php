@@ -468,10 +468,14 @@ class CentroAprobacionService
 
         $pasoFicha = $this->estadoFicha($porcentaje, $ficha);
 
+        // Sin registrar no cuenta como aprobada aunque lo cargado esté todo
+        // aprobado (28-dic-2026): la aprobación exige ahora todos los
+        // obligatorios, y registrar es justo el paso que los exige. Así el
+        // Centro no promete aprobar a quien todavía no los subió.
         $pasoDocumentos = match (true) {
-            $calificables > 0 && $noAprobados === 0 => 'aprobada',
             $rechazados > 0 => 'rechazada',
             $registroDocumentacion === null => $calificables > 0 ? 'sin_registrar' : 'vacia',
+            $calificables > 0 && $noAprobados === 0 => 'aprobada',
             $porRevisar > 0 => 'por_calificar',
             default => 'vacia',
         };

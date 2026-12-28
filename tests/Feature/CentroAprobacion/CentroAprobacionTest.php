@@ -256,6 +256,9 @@ class CentroAprobacionTest extends TestCase
         $this->fichaAprobada($proveedor);
         $this->producto($proveedor, estado: 'Aprobado');
         $documento = $this->documento($proveedor);
+        // El resto de sus obligatorios, ya aprobados: registró su
+        // documentación, así que los tiene todos (28-dic-2026).
+        $this->cargarObligatoriosAprobados($proveedor);
 
         $this->getJson('/api/centro-aprobacion/panorama', $this->como($this->calidad))
             ->assertOk()

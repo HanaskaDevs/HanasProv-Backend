@@ -7,6 +7,9 @@ use App\Models\Rol;
 use App\Modules\Auth\Models\Sesion;
 use App\Modules\Auth\Models\Usuario;
 use App\Modules\Auth\Models\UsuarioEmpresa;
+use App\Modules\Documentos_Proveedor\Models\Archivo;
+use App\Modules\Documentos_Proveedor\Models\DocumentoProveedor;
+use App\Modules\Documentos_Proveedor\Services\DocumentoProveedorService;
 use App\Modules\Ficha_Productos\Models\Producto;
 use App\Modules\Ficha_Productos\Models\UnidadPresentacion;
 use App\Modules\Horarios_Entrega\Models\HorarioEntregaProveedor;
@@ -214,6 +217,55 @@ abstract class TestCase extends BaseTestCase
                 'Activo' => 1,
                 'Bloqueado' => 0,
                 'Estado_Calificacion' => 'Aprobado',
+                'Fecha_Creacion' => now(),
+            ]);
+        }
+    }
+
+    /**
+     * Carga YA APROBADOS los documentos obligatorios que le tocan al
+     * proveedor y que todavía no tiene (28-dic-2026): desde entonces la
+     * aprobación automática exige todos los obligatorios, no solo que lo
+     * cargado esté aprobado. Las pruebas que miran otra condición (ficha,
+     * producto, un documento vencido) lo usan para dejar esta en verde.
+     * $exceptoIdsTipo deja afuera los tipos que la prueba maneja a mano.
+     */
+    protected function cargarObligatoriosAprobados(Proveedor $proveedor, array $exceptoIdsTipo = []): void
+    {
+        $idUsuario = (int) Usuario::value('Id_Usuario');
+        $yaCargados = DocumentoProveedor::where('Id_Proveedor', $proveedor->Id_Proveedor)
+            ->where('Activo', 1)
+            ->pluck('Id_Tipo_Documento')
+            ->all();
+
+        foreach (app(DocumentoProveedorService::class)->tiposObligatoriosAplicables($proveedor->fresh()) as $tipo) {
+            if (in_array($tipo->Id_Tipo_Documento, [...$yaCargados, ...$exceptoIdsTipo])) {
+                continue;
+            }
+
+            $archivo = Archivo::create([
+                'Id_Proveedor' => $proveedor->Id_Proveedor,
+                'Nombre_Original' => 'obligatorio.pdf',
+                'Ruta_Almacenamiento' => 'tests/obligatorio.pdf',
+                'Hash_Archivo' => hash('sha256', 'obligatorio'.$tipo->Id_Tipo_Documento),
+                'Tipo_Mime' => 'application/pdf',
+                'Tamano_Bytes' => 1024,
+                'Categoria_Archivo' => 'test',
+                'Id_Usuario_Carga' => $idUsuario,
+                'Fecha_Carga' => now(),
+                'Activo' => 1,
+            ]);
+
+            DocumentoProveedor::create([
+                'Id_Proveedor' => $proveedor->Id_Proveedor,
+                'Id_Tipo_Documento' => $tipo->Id_Tipo_Documento,
+                'Id_Archivo' => $archivo->Id_Archivo,
+                'Fecha_Caducidad' => $tipo->Requiere_Fecha_Caducidad ? now()->addYear()->toDateString() : null,
+                'Estado' => 'Vigente',
+                'Activo' => 1,
+                'Estado_Calificacion' => 'Aprobado',
+                'Calificado_Por' => $idUsuario,
+                'Fecha_Calificacion' => now(),
                 'Fecha_Creacion' => now(),
             ]);
         }

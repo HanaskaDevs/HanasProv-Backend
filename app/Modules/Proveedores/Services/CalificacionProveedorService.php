@@ -856,7 +856,29 @@ class CalificacionProveedorService
                 $query->whereNull('Estado_Calificacion')->orWhere('Estado_Calificacion', 'Rechazado');
             })
             ->count();
-        $documentacionAprobada = $totalDocumentos > 0 && $documentosNoAprobados === 0;
+        /*
+         * Además, tienen que estar TODOS los obligatorios que le tocan
+         * (28-dic-2026). Antes bastaba con que lo cargado estuviera aprobado:
+         * MUNDO GRAFIC (solo Servicio, sin productos que exigir) subió 3 de
+         * sus 7 obligatorios, Calidad aprobó esos 3 y el portal lo aprobó
+         * solo; los otros 4 llegaron después y quedaron sin revisar con el
+         * proveedor ya aprobado. Internacional: no tiene obligatorios (ver
+         * DocumentoProveedorService::exigeDocumentosObligatorios).
+         */
+        $idsTiposCargados = DocumentoProveedor::where('Id_Proveedor', $proveedor->Id_Proveedor)
+            ->where('Activo', 1)
+            ->pluck('Id_Tipo_Documento')
+            ->unique();
+        $obligatoriosFaltantes = app(DocumentoProveedorService::class)
+            ->tiposObligatoriosAplicables($proveedor)
+            ->reject(fn (TipoDocumento $tipo) => $idsTiposCargados->contains($tipo->Id_Tipo_Documento))
+            ->pluck('Nombre_Documento')
+            ->values()
+            ->all();
+
+        $documentacionAprobada = $totalDocumentos > 0
+            && $documentosNoAprobados === 0
+            && $obligatoriosFaltantes === [];
 
         $hayProductoAprobado = Producto::where('Id_Proveedor', $proveedor->Id_Proveedor)
             ->where('Activo', 1)
@@ -870,6 +892,7 @@ class CalificacionProveedorService
             'documentacion_aprobada' => $documentacionAprobada,
             'total_documentos' => $totalDocumentos,
             'documentos_no_aprobados' => $documentosNoAprobados,
+            'documentos_obligatorios_faltantes' => $obligatoriosFaltantes,
             'hay_producto_aprobado' => $hayProductoAprobado,
             'requiere_productos' => ! $esSoloServicios,
             'es_solo_servicios' => $esSoloServicios,
