@@ -3,9 +3,11 @@
 namespace App\Modules\Configuraciones\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Modules\Configuraciones\Models\BannerInformativo;
 use App\Modules\Configuraciones\Services\ConfiguracionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 /**
  * Banner informativo.
@@ -120,10 +122,19 @@ class BannerInformativoController extends Controller
             'descripcion' => ['nullable', 'string', 'max:1000'],
             'orden' => ['nullable', 'integer', 'min:0'],
             'activo' => ['nullable', 'boolean'],
+            // La nota de Noticias (28-dic-2026).
+            'en_noticias' => ['nullable', 'boolean'],
+            'noticia_titulo' => ['nullable', 'string', 'max:200'],
+            'noticia_resumen' => ['nullable', 'string', 'max:500'],
+            'noticia_categoria' => ['nullable', 'string', Rule::in(BannerInformativo::CATEGORIAS_NOTICIA)],
+            'noticia_texto' => ['nullable', 'string', 'max:4000'],
+            'noticia_fecha' => ['nullable', 'date_format:Y-m-d'],
         ], [
             'media.max' => 'El archivo supera el máximo de '.round(self::maximoKilobytes() / 1024).' MB que acepta el servidor.',
             'media.mimes' => 'Formato no admitido. Usa JPG, PNG, WEBP o GIF para imágenes, y MP4 o WEBM para video.',
             'media.required' => 'Elige una imagen o un video.',
+            'noticia_categoria.in' => 'Elige una categoría de la lista.',
+            'noticia_texto.max' => 'La nota puede tener hasta 4000 caracteres.',
         ]);
     }
 

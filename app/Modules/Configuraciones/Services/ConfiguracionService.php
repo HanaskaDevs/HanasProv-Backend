@@ -477,6 +477,14 @@ class ConfiguracionService
                 'tipo_media' => $pieza->Tipo_Media,
                 'url_media' => $this->urlAbsolutaMedia($pieza->Ruta_Media),
                 'activo' => (bool) $pieza->Activo,
+                // Datos de la nota en Noticias (28-dic-2026). Los edita
+                // Sistemas desde la misma pantalla del banner.
+                'en_noticias' => (bool) ($pieza->En_Noticias ?? true),
+                'noticia_titulo' => $pieza->Noticia_Titulo,
+                'noticia_resumen' => $pieza->Noticia_Resumen,
+                'noticia_categoria' => $pieza->Noticia_Categoria,
+                'noticia_texto' => $pieza->Noticia_Texto,
+                'noticia_fecha' => $pieza->Noticia_Fecha ? substr((string) $pieza->Noticia_Fecha, 0, 10) : null,
             ])
             ->values()
             ->all();
@@ -565,6 +573,16 @@ class ConfiguracionService
             'Ruta_Media' => $rutaMedia,
             'Tipo_Media' => $tipoMedia,
             'Activo' => true,
+            // Toda pieza nueva entra a Noticias salvo que Sistemas diga lo
+            // contrario: es lo que pidió el usuario ("ahí estén todos").
+            'En_Noticias' => array_key_exists('en_noticias', $datos) && $datos['en_noticias'] !== null
+                ? (bool) $datos['en_noticias']
+                : true,
+            'Noticia_Titulo' => $datos['noticia_titulo'] ?? null,
+            'Noticia_Resumen' => $datos['noticia_resumen'] ?? null,
+            'Noticia_Categoria' => $datos['noticia_categoria'] ?? null,
+            'Noticia_Texto' => $datos['noticia_texto'] ?? null,
+            'Noticia_Fecha' => $datos['noticia_fecha'] ?? null,
             'Creado_Por' => $usuario->Id_Usuario,
             'Fecha_Creacion' => $this->ahoraSql(),
         ]);
@@ -593,6 +611,37 @@ class ConfiguracionService
             'Fecha_Modificacion' => $this->ahoraSql(),
         ];
 
+        /*
+         * ¿Cambió algo de lo que se ve en el aviso al iniciar sesión? Se
+         * mira ANTES de agregar los campos de la noticia: escribir o
+         * corregir la nota de Noticias no cambia el aviso, y renovar la
+         * versión por eso le volvería a saltar el aviso a todos los que
+         * ya lo cerraron.
+         */
+        $cambiaElAviso = $media !== null
+            || $cambios['Titulo'] !== $pieza->Titulo
+            || $cambios['Descripcion'] !== $pieza->Descripcion
+            || (int) $cambios['Orden'] !== (int) $pieza->Orden
+            || (bool) $cambios['Activo'] !== (bool) $pieza->Activo;
+
+        if (array_key_exists('en_noticias', $datos) && $datos['en_noticias'] !== null) {
+            $cambios['En_Noticias'] = (bool) $datos['en_noticias'];
+        }
+
+        $camposDeLaNota = [
+            'noticia_titulo' => 'Noticia_Titulo',
+            'noticia_resumen' => 'Noticia_Resumen',
+            'noticia_categoria' => 'Noticia_Categoria',
+            'noticia_texto' => 'Noticia_Texto',
+            'noticia_fecha' => 'Noticia_Fecha',
+        ];
+
+        foreach ($camposDeLaNota as $campo => $columna) {
+            if (array_key_exists($campo, $datos)) {
+                $cambios[$columna] = $datos[$campo];
+            }
+        }
+
         if ($media) {
             // Guardar primero, borrar después: si la escritura del nuevo
             // falla, la pieza no puede quedarse sin ninguno de los dos
@@ -606,7 +655,9 @@ class ConfiguracionService
 
         $pieza->forceFill($cambios)->save();
 
-        $this->renovarVersionBanner($usuario);
+        if ($cambiaElAviso) {
+            $this->renovarVersionBanner($usuario);
+        }
 
         return $pieza;
     }
@@ -901,7 +952,7 @@ class ConfiguracionService
      * cual -> sigue apuntando al host viejo hasta que se vuelva a subir
      * ese archivo puntual, pero no rompe nada mientras tanto.
      */
-    protected function urlAbsolutaMedia(?string $ruta): ?string
+    public function urlAbsolutaMedia(?string $ruta): ?string
     {
         if (! $ruta) {
             return $ruta;
