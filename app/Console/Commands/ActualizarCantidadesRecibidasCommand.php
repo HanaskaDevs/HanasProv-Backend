@@ -3,79 +3,115 @@
 namespace App\Console\Commands;
 
 use App\Models\Empresa;
-use App\Modules\Pedidos\Models\PedidoCompra;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Cada 30 minutos, actualiza Detalle_Pedido_Compra.Cantidad_Recibida con el
- * valor MÁS RECIENTE (por Fecha_Registro) de BC_Pedido_Compra_Fill_Rate para
- * cada línea, ya que esa tabla entrega la cantidad ACUMULADA total recibida
- * hasta ese momento (no es incremental, así que nunca se suma, solo se
- * reemplaza por el último valor conocido).
+ * Cada 30 minutos, pone en Detalle_Pedido_Compra.Cantidad_Recibida el valor
+ * MÁS RECIENTE (por Fecha_Registro) de BC_Pedido_Compra_Fill_Rate para cada
+ * línea. Esa tabla entrega la cantidad ACUMULADA recibida hasta ese momento
+ * (no es incremental), así que nunca se suma: se reemplaza por el último
+ * valor conocido. Corre sobre pedidos Abiertos y Cerrados por igual.
  *
- * Corre sobre pedidos Abiertos y Cerrados por igual (el estado del pedido no
- * filtra nada aquí), limitado a los últimos 5 días por Fecha_Registro_BC.
+ * POR QUÉ YA NO HAY VENTANA DE 5 DÍAS (29-dic-2026): antes solo se revisaban
+ * los pedidos con Fecha_Registro_BC de los últimos 5 días. Pero BC anota la
+ * recepción cuando el producto llega, y eso puede pasar después: el pedido
+ * CP-PD-0000033353 se registró el 23-oct, llegó el 28-oct y BC lo informó
+ * el 2-nov, cuando el pedido ya había salido de la ventana. Quedó en 0 %
+ * para el proveedor aunque se entregó completo. El 29-dic había 2 354 líneas
+ * (657 pedidos) en esa situación.
  *
- * --dias (04-nov-2026): solo para ponerse al día a mano después de un corte
- * (el cron estuvo parado del 27-oct al 04-nov); lo programado sigue con 5.
+ * Ahora se compara cada línea contra su último registro del Fill Rate, sin
+ * importar la fecha del pedido, y se actualizan SOLO las que difieren. Es un
+ * único UPDATE por empresa (antes era una consulta por línea), así que en una
+ * corrida normal toca muy pocas filas y la transacción dura poco: importa
+ * porque la base no tiene READ_COMMITTED_SNAPSHOT y un UPDATE largo hace
+ * esperar a las pantallas que leen pedidos.
+ *
+ * El Fill Rate guarda hasta 20 decimales y la columna del portal 2: se compara
+ * contra el valor redondeado, o esas líneas se reescribirían en cada corrida.
+ *
+ * --simular: solo cuenta lo que cambiaría, sin escribir.
+ * --empresa=ID: solo esa empresa del portal. Lo usan las pruebas, para que el
+ *   UPDATE no bloquee filas reales de la base mientras dura su transacción.
  */
 class ActualizarCantidadesRecibidasCommand extends Command
 {
-    protected $signature = 'pedidos:actualizar-cantidades-recibidas {--dias=5 : días hacia atrás por Fecha_Registro_BC}';
+    protected $signature = 'pedidos:actualizar-cantidades-recibidas {--simular : solo contar las líneas que cambiarían}
+        {--empresa= : Id_Empresa del portal; sin esto, todas}';
+
     protected $description = 'Actualiza la cantidad recibida de las líneas de pedido desde BC_Pedido_Compra_Fill_Rate.';
 
     public function handle(): int
     {
-        $dias = max(1, (int) $this->option('dias'));
-        $fechaDesde = now()->subDays($dias)->startOfDay()->format('Y-m-d\TH:i:s');
+        $simular = (bool) $this->option('simular');
+        $totalLineas = 0;
+        $totalPedidos = 0;
 
-        $pedidos = PedidoCompra::where('Activo', 1)
-            ->where('Fecha_Registro_BC', '>=', $fechaDesde)
-            ->with('lineas', 'empresa')
-            ->get();
+        $empresas = Empresa::query()
+            ->whereNotNull('Empresa_BC')
+            ->when($this->option('empresa'), fn ($q, $id) => $q->where('Id_Empresa', (int) $id))
+            ->get(['Id_Empresa', 'Empresa_BC']);
 
-        if ($pedidos->isEmpty()) {
-            $this->info('No hay pedidos dentro de la ventana de 5 días para actualizar.');
-            return self::SUCCESS;
-        }
+        foreach ($empresas as $empresa) {
+            $empresaBc = trim((string) $empresa->Empresa_BC);
 
-        $totalLineasActualizadas = 0;
-
-        foreach ($pedidos as $pedido) {
-            $empresaBc = $pedido->empresa?->Empresa_BC ? trim($pedido->empresa->Empresa_BC) : null;
-
-            if (! $empresaBc) {
+            if ($empresaBc === '') {
                 continue;
             }
 
-            foreach ($pedido->lineas as $linea) {
-                $ultimoRegistro = DB::table('BC_Pedido_Compra_Fill_Rate')
-                    ->where('Empresa', $empresaBc)
-                    ->where('Nro_Documento', $pedido->Nro_Pedido)
-                    ->where('Nro_Linea', $linea->Nro_Linea)
-                    ->orderByDesc('Fecha_Registro')
-                    ->first();
+            // Último registro del Fill Rate por línea, cruzado por la llave real
+            // de la tabla: (Empresa, Nro_Documento = Nro_Pedido, Nro_Linea).
+            $desde = '
+                FROM Detalle_Pedido_Compra d
+                JOIN Pedido_Compra p ON p.Id_Pedido_Compra = d.Id_Pedido_Compra
+                JOIN (
+                    SELECT Nro_Documento, Nro_Linea, Cantidad_Recibida,
+                           ROW_NUMBER() OVER (PARTITION BY Nro_Documento, Nro_Linea
+                                              ORDER BY Fecha_Registro DESC, Id DESC) AS rn
+                    FROM BC_Pedido_Compra_Fill_Rate
+                    WHERE Empresa = ?
+                ) f ON f.Nro_Documento = p.Nro_Pedido AND f.Nro_Linea = d.Nro_Linea AND f.rn = 1
+                WHERE p.Activo = 1
+                  AND p.Id_Empresa = ?
+                  AND (d.Cantidad_Recibida IS NULL
+                       OR d.Cantidad_Recibida <> ROUND(ISNULL(f.Cantidad_Recibida, 0), 2))';
 
-                if (! $ultimoRegistro) {
-                    continue;
-                }
+            $parametros = [$empresaBc, $empresa->Id_Empresa];
 
-                $linea->forceFill([
-                    'Cantidad_Recibida' => $ultimoRegistro->Cantidad_Recibida ?? 0,
-                ])->save();
+            $conteo = DB::selectOne(
+                'SELECT COUNT(*) AS lineas, COUNT(DISTINCT p.Id_Pedido_Compra) AS pedidos '.$desde,
+                $parametros
+            );
 
-                $totalLineasActualizadas++;
+            $lineas = (int) ($conteo->lineas ?? 0);
+            $totalPedidos += (int) ($conteo->pedidos ?? 0);
+
+            if ($lineas === 0 || $simular) {
+                $totalLineas += $lineas;
+
+                continue;
             }
+
+            $totalLineas += DB::update(
+                'UPDATE d SET d.Cantidad_Recibida = ROUND(ISNULL(f.Cantidad_Recibida, 0), 2) '.$desde,
+                $parametros
+            );
+        }
+
+        if ($simular) {
+            $this->info("Simulación: cambiarían {$totalLineas} línea(s) de {$totalPedidos} pedido(s). No se escribió nada.");
+
+            return self::SUCCESS;
         }
 
         Log::info('Actualización de cantidades recibidas completada', [
-            'pedidos_revisados' => $pedidos->count(),
-            'lineas_actualizadas' => $totalLineasActualizadas,
+            'pedidos_actualizados' => $totalPedidos,
+            'lineas_actualizadas' => $totalLineas,
         ]);
 
-        $this->info("Se actualizaron {$totalLineasActualizadas} línea(s) de pedido.");
+        $this->info("Se actualizaron {$totalLineas} línea(s) de {$totalPedidos} pedido(s).");
 
         return self::SUCCESS;
     }
